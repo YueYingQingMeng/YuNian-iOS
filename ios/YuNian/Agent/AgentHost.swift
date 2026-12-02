@@ -128,6 +128,26 @@ final class AgentToolHostImpl: ToolHost, @unchecked Sendable {
     private var handlers: [String: Handler] = [:]
     private let log = Logger(subsystem: "com.yunian.ai", category: "agent.tool")
 
+    /// 本回合的工具调用明细（BACKLOG E4）。
+    ///
+    /// ## 为什么记在宿主里
+    /// Rust 决定"调哪个工具"，但**执行发生在这一层** —— 只有这里能同时拿到
+    /// 入参、返回值与耗时。Android 的 `AgentToolHost` 也是同一位置采集。
+    ///
+    /// ## 为什么用 drain 而不是按时间范围过滤
+    /// 回合是串行的（`ChatSession.isRunning` 守卫），每回合开始时清空、
+    /// 结束时取走，语义最简单，也不会把上一回合的记录带进来。
+    private var toolCalls: [AgentToolCallRecord] = []
+
+    /// 取走并清空本回合的工具调用明细。
+    func drainToolCalls() -> [AgentToolCallRecord] {
+        lock.lock()
+        defer { lock.unlock() }
+        let calls = toolCalls
+        toolCalls.removeAll()
+        return calls
+    }
+
     init() {}
 
     /// 注册一个工具处理器。与 Rust 侧的 `register_global_tools` 配合使用：
@@ -159,12 +179,36 @@ final class AgentToolHostImpl: ToolHost, @unchecked Sendable {
 
         guard let handler else {
             log.warning("模型请求了未注册的工具：\(toolName, privacy: .public)")
-            return #"{"ok":false,"error":"工具未注册：\#(toolName)"}"#
+            let result = #"{"ok":false,"error":"工具未注册：\#(toolName)"}"#
+            recordCall(name: toolName, args: argumentsJson, result: result, elapsedMs: 0, ok: false)
+            return result
         }
 
+        let started = Date()
         let result = handler(argumentsJson, contextJson)
+        let elapsed = Int(Date().timeIntervalSince(started) * 1000)
         log.debug("工具 \(toolName, privacy: .public) 执行完成，返回 \(result.count) 字符")
+        recordCall(
+            name: toolName,
+            args: argumentsJson,
+            result: result,
+            elapsedMs: elapsed,
+            // 成败判定：工具返回约定 JSON（`{"ok":false,...}` 表示失败）。
+            // 文本错误（非 JSON）按成功记录 —— 我们不知道它是否失败，
+            // 而"猜失败"会让审计与真实情况不符。
+            ok: !result.contains(#""ok":false"#)
+        )
         return result
+    }
+
+    private func recordCall(name: String, args: String, result: String,
+                            elapsedMs: Int, ok: Bool) {
+        lock.lock()
+        toolCalls.append(AgentToolCallRecord(
+            name: name, args: args, result: result,
+            elapsedMs: elapsedMs, ok: ok
+        ))
+        lock.unlock()
     }
 }
 

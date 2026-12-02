@@ -524,6 +524,10 @@ final class ChatSession: ObservableObject {
         let toolHost = environment.toolHost
         let companionId = self.companionId
 
+        // 清掉上一回合残留的工具调用明细（BACKLOG E4）。
+        // 回合串行，正常不会残留；确认后重跑会复用同一个宿主，清一次更稳。
+        _ = toolHost.drainToolCalls()
+
         // 运行态由这里管：新消息与"确认后重跑"共用同一条路径。
         guard !isRunning else { return }
         isRunning = true
@@ -592,6 +596,10 @@ final class ChatSession: ObservableObject {
         sink.closeAll()
         await consumer.value
 
+        // 取走本回合的工具调用明细（BACKLOG E4）：之后要写进调度日志。
+        // 必须在 `applyEvents` / 提交之前取 —— 那之后没有新的工具执行。
+        let dispatchToolCalls = toolHost.drainToolCalls()
+
         lastRoundsUsed = result.roundsUsed
         if let error = result.error, !error.isEmpty {
             lastError = error
@@ -620,6 +628,12 @@ final class ChatSession: ObservableObject {
         //   · **不触发生图**（回合并未结束）
         //   · 缓冲清掉：重跑时模型会把同一轮重新输出一遍
         if result.finishedReason == "confirm_pending" {
+            // 确认门停下也算一次调度（finishedReason 如实记 confirm_pending）——
+            // 否则"点了确认却什么都没发生"时，日志里只能看到半截。
+            recordDispatchLog(
+                result: result, turnId: turnId, toolCalls: dispatchToolCalls,
+                request: request, query: text, environment: environment
+            )
             streamingText = ""
             reasoningText = ""
             isAwaitingConfirmation = true
@@ -638,6 +652,14 @@ final class ChatSession: ObservableObject {
                       result: result,
                       environment: environment)
 
+        // ── 调度日志（BACKLOG E4）──
+        // 与 `prompt_audit` 互补：那边记"编排内容"，这边记"调度过程"。
+        // 排「该回复没回复」时，provider/model、轮数、完成原因、工具明细都在这里。
+        recordDispatchLog(
+            result: result, turnId: turnId, toolCalls: dispatchToolCalls,
+            request: request, query: text, environment: environment
+        )
+
         // ⚠️ 第 160 轮：回合结束后尝试生图。
         // Kotlin 在 `ChatGenerationManager.kt:1419-1456` 用**独立协程**做这件事，
         // 绝不阻塞聊天主流程；这里同样放在 `defer` 之外、`isRunning` 置回 false
@@ -646,6 +668,40 @@ final class ChatSession: ObservableObject {
             userText: text,
             aiText: result.finalText,
             environment: environment
+        )
+    }
+
+    /// 写一条调度日志（BACKLOG E4）。
+    ///
+    /// provider/model 取**当前启用渠道**：对话线路与它同源
+    /// （`ApiConfigRepository.activate` 的约定），不会出现"日志里的模型
+    /// 与真正发请求的渠道不一致"。
+    private func recordDispatchLog(
+        result: AgentTurnResult,
+        turnId: String,
+        toolCalls: [AgentToolCallRecord],
+        request: AgentTurnRequest,
+        query: String,
+        environment: AppEnvironment
+    ) {
+        let active = (try? environment.apiConfigs?.activeConfig()) ?? nil
+        AgentDispatchLogStore.record(
+            companionId: companionId,
+            // 单聊的 conversationId 恒等于 companionId（iOS 无群聊模型）。
+            sessionId: String(companionId ?? 0),
+            dispatchId: turnId,
+            provider: active?.provider ?? "",
+            model: active?.model ?? "",
+            startedAt: turnStartedAt,
+            completedAt: Date(),
+            roundsUsed: result.roundsUsed,
+            finishedReason: result.finishedReason,
+            error: result.error,
+            toolNames: request.tools.map(\.name),
+            toolCalls: toolCalls,
+            events: result.events,
+            querySummary: query,
+            database: environment.database
         )
     }
 
