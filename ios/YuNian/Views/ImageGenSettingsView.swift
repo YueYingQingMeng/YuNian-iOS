@@ -20,7 +20,19 @@ import GRDB
 ///
 /// 1. **用哪家画** —— 从已配置的渠道里选一个（或"跟随聊天"）
 /// 2. **用什么模型** —— 常见生图模型一键选，也能手填
-/// 3. **画多大** —— 尺寸与张数（这些存 `app_meta`，不进 schema）
+/// 3. **画多大** —— 尺寸与张数
+///
+/// ## 存哪里（第 265 轮修复：单一真相）
+/// 全部落 `app_meta`，且**只写一次**：
+///
+/// - 渠道 → `feature_route.image`（与「用途线路」页同一个键）
+/// - 模型 → `feature_route.image.model`（`resolve(.image)` 读的就是它）
+/// - 开关 / 尺寸 / 张数 → `ImageGenPreferences.Key`
+///
+/// `ImageGenStore.load()` 直接从这套键读取，`ImageGenCoordinator` 再从
+/// `resolve(.image)` 取渠道与模型 —— 保存一次，整条链路就通了。
+/// 原先这里写的是 `image_gen.model/config_id`，而读取端根本不看它们，
+/// 才会出现"设置页显示已保存、生图却完全用不了"。
 struct ImageGenSettingsView: View {
 
     @Environment(\.dismiss) private var dismiss
@@ -63,10 +75,9 @@ struct ImageGenSettingsView: View {
         "seedream-3.0",
     ]
 
-    private static let boundKey = "image_gen.config_id"
-    private static let modelKey = "image_gen.model"
-    private static let sizeKey = "image_gen.size"
-    private static let countKey = "image_gen.count"
+    /// 开关 / 尺寸 / 张数 / 模型键统一由 `ImageGenPreferences` 与
+    /// `FeaturePurpose.image` 提供 —— 与 `ImageGenStore.load()` 读的是同一份。
+    private static let imagePurpose = FeaturePurpose.image
 
     var body: some View {
         let c = YNTheme.palette(scheme)
@@ -289,15 +300,18 @@ struct ImageGenSettingsView: View {
                 )
             }
 
-            // 已保存的设置
+            // 已保存的设置（键与 ImageGenStore.load() 完全同源）
             guard let repo = environment.apiConfigs else { return }
-            if let raw = try? repo.metaValue(forKey: Self.boundKey), let id = Int64(raw) {
-                boundConfigId = id
+            // 绑定：无 `feature_route.image` = 跟随聊天（resolve 会回退当前启用渠道）
+            boundConfigId = (try? repo.routeConfigId(purpose: Self.imagePurpose)) ?? nil
+            // 只回填「线路覆盖」；空 = 用渠道自身的模型（与占位说明一致）
+            modelName = (try? repo.metaValue(forKey: Self.imagePurpose.modelKey)) ?? ""
+            if let s = try? repo.metaValue(forKey: ImageGenPreferences.Key.size), !s.isEmpty {
+                size = ImageGenPreferences.normalizeSize(s)
             }
-            modelName = (try? repo.metaValue(forKey: Self.modelKey)) ?? ""
-            if let s = try? repo.metaValue(forKey: Self.sizeKey), !s.isEmpty { size = s }
-            if let cRaw = try? repo.metaValue(forKey: Self.countKey), let n = Int(cRaw), n > 0 {
-                count = min(n, 4)
+            if let cRaw = try? repo.metaValue(forKey: ImageGenPreferences.Key.count),
+               let n = Int(cRaw), n > 0 {
+                count = ImageGenPreferences.normalizeCount(cRaw)
             }
         } catch {
             loadError = "读取渠道失败：\(error.localizedDescription)"
@@ -310,18 +324,29 @@ struct ImageGenSettingsView: View {
             return
         }
         do {
-            // `setMetaValue(nil)` 是**删键**（= 回到"跟随聊天"），
-            // 与写空串语义不同 —— 所以这里显式区分。
-            try repo.setMetaValue(boundConfigId.map(String.init), forKey: Self.boundKey)
-            try repo.setMetaValue(modelName.isEmpty ? nil : modelName, forKey: Self.modelKey)
-            try repo.setMetaValue(size, forKey: Self.sizeKey)
-            try repo.setMetaValue(String(count), forKey: Self.countKey)
-
-            // ⚠️ 同时写 `feature_route.image`：`ImageGenCoordinator` 走的是**那个**键，
-            // 不是上面这些 `image_gen.*`。两处都写，避免"设置页显示已配好但生图仍报没模型"。
+            // 1. 渠道：显式选择 = 绑定生图线路；「跟随聊天」= 清除绑定
+            //    （resolve(.image) 随后回退到当前启用渠道）。
+            //    ⚠️ 旧实现只在非 nil 时 bind，选回「跟随聊天」后旧绑定会一直留着。
             if let boundConfigId {
-                try repo.bind(purpose: .image, configId: boundConfigId)
+                try repo.bind(purpose: Self.imagePurpose, configId: boundConfigId)
+            } else {
+                try repo.unbind(purpose: Self.imagePurpose)
             }
+
+            // 2. 模型：唯一落点是线路覆盖键（`resolve(.image)` 读的就是它）。
+            //    `unbind` 会顺手清覆盖，所以必须写在绑定之后。
+            //    留空 = 用渠道自身的模型。
+            let model = modelName.trimmingCharacters(in: .whitespacesAndNewlines)
+            try repo.setMetaValue(model.isEmpty ? nil : model,
+                                  forKey: Self.imagePurpose.modelKey)
+
+            // 3. 开关 / 画幅：`ImageGenStore.load()` 从同名键读取。
+            //    只有点了「完成」才写 `image_gen.enabled`，所以缺省仍是关闭。
+            try repo.setMetaValue("1", forKey: ImageGenPreferences.Key.enabled)
+            try repo.setMetaValue(ImageGenPreferences.normalizeSize(size),
+                                  forKey: ImageGenPreferences.Key.size)
+            try repo.setMetaValue(String(ImageGenPreferences.normalizeCount(String(count))),
+                                  forKey: ImageGenPreferences.Key.count)
 
             withAnimation { savedToast = "已保存" }
             Task {

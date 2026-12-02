@@ -15,17 +15,25 @@ import Foundation
 /// | `image_gen_keywords` | 18 个默认词，`\n` 连接 | :110-113、180-187 |
 /// | `image_gen_last_at_<companionId>` | `0` | :124-125、578-584 |
 ///
-/// ## iOS 侧落点
-/// Kotlin 的 DataStore 无对应物，故用 `UserDefaults`。
+/// ## iOS 落点：`app_meta`（第 265 轮修复）
+/// Kotlin 的 DataStore 没有直接对应物。iOS 侧**分两处**，但每个值都只有**一个**
+/// 权威来源：
+///
+/// - **开关 / 尺寸 / 张数 / 模型** → `app_meta`。
+///   键与合并规则见 `ImageGenPreferences`；模型走「生图线路」的覆盖键
+///   （`feature_route.image.model`），与 `ImageGenCoordinator` 实际发请求用的
+///   `resolve(.image).model` 是同一份，不再另存 `image_gen.model`。
+///   生图设置页（`ImageGenSettingsView.save`）是唯一写入方。
+/// - **触发策略**（概率 / 冷却 / 关键词 / 模板 / 上次生图时间）→ `UserDefaults`。
+///   本版没有 UI 暴露它们，保持 Kotlin 默认值即可。
+///
+/// ⚠️ **未配置时 `load()` 返回 nil**（开关缺省关闭 + 线路解析不出模型），
+/// 调用方据此不触发 —— 与 Kotlin 的 `DEFAULT_IMAGE_GEN_ENABLED = false` 一致。
+/// 不会出现"装了 App 就默认开启自动生图"。
 ///
 /// ⚠️ **这里不存 apiKey** —— apiKey 走 Keychain
 /// （`KeychainStore.Key.apiKey`），与第 121 轮的设计一致：
 /// 不明文落 SQLite/UserDefaults。
-///
-/// ⚠️ **未做 UI**：本 store 目前由「AI 生图」页将来保存时写入；
-/// 在那之前 `load()` 恒返回 nil → 自动触发恒不生效，
-/// 与 Kotlin 的 `DEFAULT_IMAGE_GEN_ENABLED = false` 行为一致。
-/// 不放一个假开关在设置里 —— 那是装饰性功能。
 struct ImageGenStore {
 
     /// 落库的配置快照。
@@ -39,100 +47,87 @@ struct ImageGenStore {
         var lastGenAtMs: Int64 = 0
     }
 
+    /// 仍留在 `UserDefaults` 的触发策略键（没有 UI，保持默认值）。
     private enum K {
-        static let enabled = "image_gen_enabled"
-        static let model = "image_gen_model"
-        static let size = "image_gen_size"
-        static let count = "image_gen_count"
         static let probability = "image_gen_probability"
         static let keywords = "image_gen_keywords"
         static let template = "image_gen_prompt_template"
         static let cooldownMinutes = "image_gen_cooldown_minutes"
         static let lastGenAt = "image_gen_last_at"      // 单伴侣简化
         static let connectionMode = "image_gen_connection_mode"
-        /// ⚠️ 第 163 轮：补上漏定义的 key（CI e24655c 报
-        /// `type 'ImageGenStore.K' has no member 'promptTemplate'`）。
-        /// save() 里用了它，但 enum 里没这一项。
-        static let promptTemplate = "image_gen_prompt_template"
     }
 
     private static let defaults = UserDefaults.standard
 
-    /// 读取；**未启用时返回 nil**（调用方据此不触发）。
+    /// 读取；**未配置时返回 nil**（调用方据此不触发）。
+    ///
+    /// 开关 / 尺寸 / 张数 / 模型都从 `app_meta` 读 —— 与生图设置页的写入端
+    /// 共用 `ImageGenPreferences` 的键与合并规则，避免"保存了但读不到"。
+    ///
+    /// `@MainActor`：`AppEnvironment.shared` 是主线程隔离的；
+    /// 现有唯一调用方 `ChatSession.makeImageCoordinator` 本来就在主线程。
+    @MainActor
     static func load() -> Prefs? {
-        guard defaults.bool(forKey: K.enabled) else { return nil }
+        guard let repo = AppEnvironment.shared.apiConfigs,
+              // 线路解析同时给出「发给哪家」与「用什么模型」。
+              // 解析不出渠道（没启用的渠道、也没显式绑定）→ 生图无法发请求。
+              let route = (try? repo.resolve(purpose: .image)) ?? nil
+        else { return nil }
 
-        var g = ImageGenTrigger.GlobalConfig()
-        g.enabled = true
-        g.connectionMode = defaults.string(forKey: K.connectionMode) ?? "auto"
-        g.model = defaults.string(forKey: K.model) ?? ""
-        g.size = defaults.string(forKey: K.size) ?? "1024x1024"
-        g.count = defaults.integer(forKey: K.count)      // 0 时回落 1
-        if g.count < 1 { g.count = 1 }
-        if g.count > ImageGenClient.maxImagesPerRequest { g.count = ImageGenClient.maxImagesPerRequest }
-        g.probability = defaults.integer(forKey: K.probability)
-        if g.probability < 0 { g.probability = 0 }
-        if g.probability > 100 { g.probability = 100 }
-        g.promptTemplate = defaults.string(forKey: K.template) ?? "{content}"
-        g.cooldownMinutes = defaults.integer(forKey: K.cooldownMinutes)
-        if g.cooldownMinutes < 0 { g.cooldownMinutes = 0 }
+        let enabledRaw = (try? repo.metaValue(forKey: ImageGenPreferences.Key.enabled)) ?? nil
+        let sizeRaw = (try? repo.metaValue(forKey: ImageGenPreferences.Key.size)) ?? nil
+        let countRaw = (try? repo.metaValue(forKey: ImageGenPreferences.Key.count)) ?? nil
 
-        let rawKeywords = defaults.string(forKey: K.keywords)
-            ?? ImageGenTrigger.defaultKeywords.joined(separator: "\n")
-        g.keywords = ImageGenTrigger.parseKeywords(rawKeywords)
+        guard let global = ImageGenPreferences.makeGlobal(
+            enabledRaw: enabledRaw,
+            effectiveModel: route.model,
+            sizeRaw: sizeRaw,
+            countRaw: countRaw,
+            base: policyConfig()
+        ) else { return nil }
 
-        var p = Prefs()
-        p.global = g
-        p.lastGenAtMs = Int64(defaults.double(forKey: K.lastGenAt))
-        return p
+        var prefs = Prefs()
+        prefs.global = global
+        prefs.lastGenAtMs = Int64(defaults.double(forKey: K.lastGenAt))
+        return prefs
     }
 
-    /// 写入。
+    /// 写入**属于 `UserDefaults` 的那部分**：触发策略与上次生图时间。
+    ///
+    /// 开关 / 尺寸 / 张数 / 模型在 `app_meta`，由生图设置页负责；
+    /// 这里不再重复写 —— 否则又会出现"两处各有一份、互相覆盖"的分歧。
     static func save(_ prefs: Prefs) {
         let d = defaults
         let g = prefs.global
-        d.set(g.enabled, forKey: K.enabled)
         d.set(g.connectionMode, forKey: K.connectionMode)
-        d.set(g.model, forKey: K.model)
-        d.set(g.size, forKey: K.size)
-        d.set(g.count, forKey: K.count)
         d.set(g.probability, forKey: K.probability)
-        d.set(g.promptTemplate, forKey: K.promptTemplate)
+        d.set(g.promptTemplate, forKey: K.template)
         d.set(g.cooldownMinutes, forKey: K.cooldownMinutes)
         d.set(g.keywords.joined(separator: "\n"), forKey: K.keywords)
         d.set(Double(prefs.lastGenAtMs), forKey: K.lastGenAt)
     }
 
-    /// 从「AI 生图」页的填写值构造并落盘。
-    ///
-    /// ⚠️ 第 160 轮：目前无调用方 —— ImageGenView 尚未接保存。
-    /// 接上后自动触发才真正可用。
-    static func enable(
-        model: String,
-        size: String,
-        count: Int,
-        probability: Int,
-        cooldownMinutes: Int,
-        template: String,
-        keywordText: String
-    ) {
-        var g = ImageGenTrigger.GlobalConfig()
-        g.enabled = true
-        g.model = model.trimmingCharacters(in: .whitespacesAndNewlines)
-        g.size = size
-        g.count = min(max(count, 1), ImageGenClient.maxImagesPerRequest)
-        g.probability = min(max(probability, 0), 100)
-        g.cooldownMinutes = max(cooldownMinutes, 0)
-        g.promptTemplate = template.isEmpty ? "{content}" : template
-        g.keywords = ImageGenTrigger.parseKeywords(keywordText)
-        var p = Prefs()
-        p.global = g
-        p.lastGenAtMs = load()?.lastGenAtMs ?? 0
-        save(p)
+    /// 关闭生图：清掉显式的开关标记（其余设置保留，下次保存即重新启用）。
+    @MainActor
+    static func disable() {
+        guard let repo = AppEnvironment.shared.apiConfigs else { return }
+        try? repo.setMetaValue(nil, forKey: ImageGenPreferences.Key.enabled)
     }
 
-    /// 关闭自动触发（清掉 enabled，其余配置保留）。
-    static func disable() {
-        defaults.set(false, forKey: K.enabled)
+    // MARK: - 触发策略
+
+    /// 从 `UserDefaults` 读触发策略（没有 UI，键缺失时用引擎默认值）。
+    ///
+    /// 与开关 / 尺寸 / 张数不同，这些值没有第二份存储，直接读即可。
+    private static func policyConfig() -> ImageGenTrigger.GlobalConfig {
+        var g = ImageGenTrigger.GlobalConfig()
+        g.connectionMode = defaults.string(forKey: K.connectionMode) ?? "auto"
+        g.probability = min(max(defaults.integer(forKey: K.probability), 0), 100)
+        g.promptTemplate = defaults.string(forKey: K.template) ?? "{content}"
+        g.cooldownMinutes = max(defaults.integer(forKey: K.cooldownMinutes), 0)
+        let rawKeywords = defaults.string(forKey: K.keywords)
+            ?? ImageGenTrigger.defaultKeywords.joined(separator: "\n")
+        g.keywords = ImageGenTrigger.parseKeywords(rawKeywords)
+        return g
     }
 }
