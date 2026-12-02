@@ -67,6 +67,9 @@ struct TurnReceiptView: View {
     /// （100 / 200）。所以先逐键验证：键不存在是正常的首次使用，
     /// 存在但解析不了或越界则是坏数据 —— 此时锁住 Stepper，
     /// 避免下一次拨动把默认值写回去。
+    ///
+    /// ⚠️ 用验证过的**同一批**原始值构造设置，不再 `ContextSettings.load`
+    /// 二次读库：两次读之间失败会让 `load` 回落默认值，而 `didLoad` 已置真。
     private func loadContextSettings() {
         guard let repo = environment.apiConfigs else {
             didLoad = false
@@ -82,7 +85,14 @@ struct TurnReceiptView: View {
                 loadError = "已存的上下文选项无法解析，已锁定，避免覆盖原设置。"
                 return
             }
-            contextSettings = ContextSettings.load(from: repo)
+            var loaded = ContextSettings()
+            if let historyRaw, let value = Int(historyRaw) {
+                loaded.historyLimit = value
+            }
+            if let workingRaw, let value = Int(workingRaw) {
+                loaded.workingMemoryLimit = value
+            }
+            contextSettings = loaded
             didLoad = true
             loadError = nil
         } catch {

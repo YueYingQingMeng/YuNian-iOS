@@ -523,15 +523,30 @@ final class AppEnvironment: ObservableObject {
     // **删 Rust 的 PARTNER 支持会打断 Android 的 Clove 通道**。
     // 因此本轮只删 Swift 侧"iOS 自己"的那部分，不碰共用契约。
 
-    func setOwnerName(_ name: String) {
+    /// 写入「你的称呼」。
+    ///
+    /// 返回是否真的写成功：Keychain 失败时**不更新**内存 settings、不下发 runtime，
+    /// 调用方据此保留输入并给出可读提示（否则界面会显示"已保存"，重启又变回去）。
+    /// 空串的语义是删除；`remove` 对「键不存在」幂等成功。
+    @discardableResult
+    func setOwnerName(_ name: String) -> Bool {
         if name.isEmpty {
-            KeychainStore.remove(KeychainStore.Key.ownerName)
+            guard KeychainStore.remove(KeychainStore.Key.ownerName) else {
+                log.error("删除称呼失败：钥匙串条目删不掉")
+                return false
+            }
         } else {
-            try? KeychainStore.set(name, for: KeychainStore.Key.ownerName)
+            do {
+                try KeychainStore.set(name, for: KeychainStore.Key.ownerName)
+            } catch {
+                log.error("称呼写入钥匙串失败：\(error.localizedDescription, privacy: .public)")
+                return false
+            }
         }
         settings.ownerName = name.isEmpty ? nil : name
         runtime?.updateSettings(settingsJson: settings.jsonString())
         settingsSummary = settings.jsonString()
+        return true
     }
 
     /// 从 Keychain 重新装配 credentials 并下发。

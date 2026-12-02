@@ -85,6 +85,11 @@ struct MeView: View {
     @State private var loadedOwnerName = ""
     /// 读取失败时的可读说明（显示在个人卡里，不弹窗打断）。
     @State private var ownerNameNotice: String?
+    /// 钥匙串读取失败时提供一次「清除并重设」出路。
+    ///
+    /// 没有它，坏掉的 Keychain 条目会让 `didLoad` 永远为 false ——
+    /// 用户再也无法保存称呼，这一项设置被**永久锁死**。
+    @State private var canResetStoredOwnerName = false
 
     // 检查更新（第 258 轮）
     @State private var isCheckingUpdate = false
@@ -154,6 +159,14 @@ struct MeView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
+                    if canResetStoredOwnerName {
+                        Button("清除损坏的称呼并重设") { resetStoredOwnerName() }
+                            .font(.caption)
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .tint(c.warning)
+                    }
+
                     // 状态与版本（原来在自绘页头上）
                     Text(channelReady ? "渠道已就绪 · \(Self.versionText)"
                                       : "还没有可用渠道 —— 先在「模型渠道」里配一条")
@@ -221,9 +234,32 @@ struct MeView: View {
             ownerNameNotice = nil
             return
         }
-        environment.setOwnerName(name)
+        // 只有真的写进钥匙串才算成功。失败时保留输入与旧值，
+        // 让用户能重试 —— 不能先改 `loadedOwnerName` 伪装成已保存。
+        guard environment.setOwnerName(name) else {
+            ownerNameNotice = "称呼保存失败，原设置未改动。请稍后重试。"
+            return
+        }
         loadedOwnerName = name
         ownerNameNotice = nil
+    }
+
+    /// 钥匙串里的称呼读不出来时的最后一次出路。
+    ///
+    /// 数据损坏（例如存的不是 UTF-8）会让读取永远失败 —— 不提供删除入口，
+    /// 用户就再也无法设置称呼。删除成功等同于「从未设置过」，之后正常保存即可。
+    private func resetStoredOwnerName() {
+        guard KeychainStore.remove(KeychainStore.Key.ownerName) else {
+            ownerNameNotice = "无法清除钥匙串中的称呼记录，请稍后重试。"
+            return
+        }
+        // 同步内存 settings / runtime（空串 = 删除；刚删过，幂等）。
+        _ = environment.setOwnerName("")
+        didLoad = true
+        loadedOwnerName = ""
+        ownerName = ""
+        canResetStoredOwnerName = false
+        ownerNameNotice = "已清除无法读取的旧称呼，可以重新设置。"
     }
 
     // MARK: - AI 能力
@@ -682,11 +718,14 @@ struct MeView: View {
             loadedOwnerName = stored
             didLoad = true
             ownerNameNotice = nil
+            canResetStoredOwnerName = false
         case .failure:
             // 「键不存在」已在读取里映射成成功（空串）；走到这里说明钥匙串读不了。
-            // 保持 didLoad = false，保存入口会拒绝并显示说明。
+            // 保持 didLoad = false，保存入口会拒绝并显示说明；
+            // 同时给一次「清除并重设」的出路，避免坏条目永久锁死这一项。
             didLoad = false
-            ownerNameNotice = "没能读取已保存的称呼，修改暂不会保存。请退出本页重试。"
+            canResetStoredOwnerName = true
+            ownerNameNotice = "没能读取已保存的称呼，修改暂不会保存。请退出本页重试，或清除损坏的记录后重设。"
         }
     }
 

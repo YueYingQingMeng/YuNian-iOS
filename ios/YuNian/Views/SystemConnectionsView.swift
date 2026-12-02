@@ -134,6 +134,10 @@ struct SystemConnectionsView: View {
     /// 才把 `didLoad` 置真：
     ///   · 键不存在 → 用默认值是正常路径（首次使用）；
     ///   · 键存在但解不开 → 坏数据，不能当默认值再写回去（会把另一份好数据也覆盖）。
+    ///
+    /// ⚠️ 直接解释**这一批**原始值，不再调用 `ToolSettings.load` 二次读库：
+    /// 两次读之间失败时 `load` 会回落默认值，而 `didLoad` 已被置真 ——
+    /// 用户随后拨一下开关就把默认值整包写回去。
     private func loadToolSettings() {
         didLoad = false
         guard let repo = environment.apiConfigs else {
@@ -143,24 +147,39 @@ struct SystemConnectionsView: View {
         do {
             let hiddenRaw = try repo.metaValue(forKey: ToolSettings.hiddenToolsetsKey)
             let confirmRaw = try repo.metaValue(forKey: ToolSettings.confirmToolsKey)
-            guard Self.isValidSetValue(hiddenRaw), Self.isValidSetValue(confirmRaw) else {
-                loadError = "已存的工具设置无法解析，开关已锁定，避免覆盖原设置。"
-                return
+            // 默认值只在键不存在时使用；键存在时以解出来的集合为准
+            // （`[]` = 用户明确关了全部，不等于缺键）。
+            var loaded = ToolSettings()
+            if let hiddenRaw {
+                guard let hidden = Self.decodeSet(hiddenRaw) else {
+                    loadError = "已存的工具设置无法解析，开关已锁定，避免覆盖原设置。"
+                    return
+                }
+                loaded.hiddenToolsets = hidden
             }
-            toolSettings = ToolSettings.load(from: repo)
+            if let confirmRaw {
+                guard let confirm = Self.decodeSet(confirmRaw) else {
+                    loadError = "已存的工具设置无法解析，开关已锁定，避免覆盖原设置。"
+                    return
+                }
+                loaded.confirmTools = confirm
+            }
+            toolSettings = loaded
             didLoad = true
             loadError = nil
         } catch {
+            didLoad = false
             loadError = "工具设置读取失败，开关已锁定，避免用默认值覆盖已存设置。请稍后重试。"
         }
     }
 
-    /// `app_meta` 里的 `[String]` JSON 是否可安全解释。
-    /// `nil`（键不存在）是合法的默认态；有值但解不成 `[String]` 视为坏数据。
-    private static func isValidSetValue(_ raw: String?) -> Bool {
-        guard let raw else { return true }
-        guard let data = raw.data(using: .utf8) else { return false }
-        return (try? JSONSerialization.jsonObject(with: data)) is [String]
+    /// `app_meta` 里的 `[String]` JSON → 集合；解不成 `[String]` 返回 nil（坏数据）。
+    /// 只接受非 nil 的原始值 —— `nil`（键不存在）由调用方保留默认语义。
+    private static func decodeSet(_ raw: String) -> Set<String>? {
+        guard let data = raw.data(using: .utf8),
+              let array = try? JSONSerialization.jsonObject(with: data) as? [String]
+        else { return nil }
+        return Set(array)
     }
 
     // MARK: - 模型可见性（P0 ③ 第二维）

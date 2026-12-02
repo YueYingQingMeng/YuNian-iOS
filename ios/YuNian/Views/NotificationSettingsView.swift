@@ -68,8 +68,12 @@ struct NotificationSettingsView: View {
     ///
     /// `NotificationSettings.load` 内部对每个键都用 `try?`：某个键读失败时
     /// 会**静默回落成默认值**。所以这里先把六个键全部试读一遍，
-    /// 只有都读通（键不存在是正常的首次使用）才认为加载成功；
-    /// 任何一次抛错都锁定开关，宁可不让改，也不拿默认值覆盖真实配置。
+    /// 再在**同一批原始值**上做解析校验：键不存在是正常的首次使用；
+    /// 读库抛错、或值解析不了（开关值认不出、时分越界）都锁定开关。
+    ///
+    /// ⚠️ 不能"先试读校验、再 `NotificationSettings.load` 二次读库"：
+    /// 两次读之间失败时 `load` 会回落默认值，而 `didLoad` 已被置真 ——
+    /// 用户随后拨一下开关就把默认值整包写回去，真实配置被覆盖。
     private func loadSettings() {
         guard !didLoad else { return }
         guard let repo = environment.apiConfigs else {
@@ -77,19 +81,130 @@ struct NotificationSettingsView: View {
             return
         }
         do {
-            for key in [NotificationSettings.badgeKey,
-                        NotificationSettings.replyDoneKey,
-                        NotificationSettings.dailyEnabledKey,
-                        NotificationSettings.dailyHourKey,
-                        NotificationSettings.dailyMinuteKey,
-                        NotificationSettings.dailyTextKey] {
-                _ = try repo.metaValue(forKey: key)
+            let badgeRaw = try repo.metaValue(forKey: NotificationSettings.badgeKey)
+            let replyDoneRaw = try repo.metaValue(forKey: NotificationSettings.replyDoneKey)
+            let dailyEnabledRaw = try repo.metaValue(forKey: NotificationSettings.dailyEnabledKey)
+            let hourRaw = try repo.metaValue(forKey: NotificationSettings.dailyHourKey)
+            let minuteRaw = try repo.metaValue(forKey: NotificationSettings.dailyMinuteKey)
+            let textRaw = try repo.metaValue(forKey: NotificationSettings.dailyTextKey)
+            switch Self.decodeSettings(badge: badgeRaw,
+                                       replyDone: replyDoneRaw,
+                                       dailyEnabled: dailyEnabledRaw,
+                                       hour: hourRaw,
+                                       minute: minuteRaw,
+                                       text: textRaw) {
+            case .success(let loaded):
+                settings = loaded
+                didLoad = true
+                loadError = nil
+            case .failure(let error):
+                didLoad = false
+                loadError = error.message
             }
-            settings = NotificationSettings.load(from: repo)
-            didLoad = true
-            loadError = nil
         } catch {
+            didLoad = false
             loadError = "通知设置读取失败，开关已锁定，避免用默认值覆盖已存设置。请退出本页重试。"
+        }
+    }
+
+    /// 把**同一批** `app_meta` 原始值解释成设置；任一项不可解释即失败。
+    ///
+    /// 解释规则与 `NotificationSettings.load` 一致（缺键 = 默认值、
+    /// 空文案回退默认、时分夹取），区别只在于不再二次读库。
+    static func decodeSettings(badge: String?,
+                               replyDone: String?,
+                               dailyEnabled: String?,
+                               hour: String?,
+                               minute: String?,
+                               text: String?) -> Result<NotificationSettings, StoredValueError> {
+        for (key, raw) in [(NotificationSettings.badgeKey, badge),
+                           (NotificationSettings.replyDoneKey, replyDone),
+                           (NotificationSettings.dailyEnabledKey, dailyEnabled)] {
+            guard isInterpretableBool(raw) else {
+                return .failure(.invalidBool(key: key))
+            }
+        }
+        guard isValidHour(hour) else {
+            return .failure(.invalidTime(key: NotificationSettings.dailyHourKey))
+        }
+        guard isValidMinute(minute) else {
+            return .failure(.invalidTime(key: NotificationSettings.dailyMinuteKey))
+        }
+
+        var settings = NotificationSettings()
+        settings.badgeEnabled = NotificationSettings.boolValue(
+            badge, fallback: settings.badgeEnabled)
+        settings.replyDoneEnabled = NotificationSettings.boolValue(
+            replyDone, fallback: settings.replyDoneEnabled)
+        settings.dailyEnabled = NotificationSettings.boolValue(
+            dailyEnabled, fallback: settings.dailyEnabled)
+        if let hour, let value = Int(hour) {
+            settings.dailyHour = value
+        }
+        if let minute, let value = Int(minute) {
+            settings.dailyMinute = value
+        }
+        if let text, !text.isEmpty {
+            settings.dailyText = text
+        }
+        let time = NotificationSettings.normalizedTime(hour: settings.dailyHour,
+                                                       minute: settings.dailyMinute)
+        settings.dailyHour = time.hour
+        settings.dailyMinute = time.minute
+        return .success(settings)
+    }
+
+    /// 已存值无法解释的原因（给用户一句人话，不弹窗）。
+    enum StoredValueError: Error, Equatable {
+        case invalidBool(key: String)
+        case invalidTime(key: String)
+
+        var message: String {
+            switch self {
+            case .invalidBool(let key):
+                return "已存的通知设置「\(NotificationSettingsView.storedKeyLabel(key))」"
+                    + "不是可识别的开关值，已锁定，避免覆盖原设置。"
+            case .invalidTime(let key):
+                return "已存的通知设置「\(NotificationSettingsView.storedKeyLabel(key))」"
+                    + "不是合法时间，已锁定，避免覆盖原设置。"
+            }
+        }
+    }
+
+    /// 布尔键只接受能解释的值（与 `NotificationSettings.boolValue` 同一套取值）。
+    /// `nil`（键不存在）是正常首次使用。
+    static func isInterpretableBool(_ raw: String?) -> Bool {
+        guard let raw else { return true }
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "1", "true", "yes", "on", "0", "false", "no", "off": return true
+        default: return false
+        }
+    }
+
+    /// `nil` 合法（首次使用，用默认时刻）；有值必须是 0...23 的整数。
+    static func isValidHour(_ raw: String?) -> Bool {
+        guard let raw else { return true }
+        guard let value = Int(raw) else { return false }
+        return (0...23).contains(value)
+    }
+
+    /// `nil` 合法（首次使用，用默认时刻）；有值必须是 0...59 的整数。
+    static func isValidMinute(_ raw: String?) -> Bool {
+        guard let raw else { return true }
+        guard let value = Int(raw) else { return false }
+        return (0...59).contains(value)
+    }
+
+    /// 键 → 界面里的中文名。
+    static func storedKeyLabel(_ key: String) -> String {
+        switch key {
+        case NotificationSettings.badgeKey: return "图标角标"
+        case NotificationSettings.replyDoneKey: return "回复完成提醒"
+        case NotificationSettings.dailyEnabledKey: return "每日提醒"
+        case NotificationSettings.dailyHourKey: return "提醒时间（时）"
+        case NotificationSettings.dailyMinuteKey: return "提醒时间（分）"
+        case NotificationSettings.dailyTextKey: return "提醒文案"
+        default: return key
         }
     }
 

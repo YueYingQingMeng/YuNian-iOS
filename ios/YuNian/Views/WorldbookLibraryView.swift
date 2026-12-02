@@ -763,9 +763,23 @@ struct WorldbookImportView: View {
             return
         }
         pendingOverwrite = nil
+        let repo = WorldbookRepository(database: database)
+        // ⚠️ 弹窗展示期间目标行可能被删/改名，或出现同名新行。
+        // 写入前复核一次：必须仍是弹窗里描述的那一行（id 相同），
+        // 否则中止并让用户重新导入 —— 宁可不写，也不要覆盖错行。
+        let current: WorldbookRepository.Book?
+        do {
+            current = try repo.lookupByName(request.name)
+        } catch {
+            notice = "无法确认目标世界书状态，本次未写入"
+            return
+        }
+        guard let current, current.id == request.existing.id else {
+            notice = "目标世界书已被修改或删除，请重新导入"
+            return
+        }
         write(name: request.name, json: request.json,
-              companionId: request.companionId,
-              repo: WorldbookRepository(database: database))
+              companionId: request.companionId, repo: repo)
     }
 
     /// 真正落库（新建或按名覆盖，语义由仓储决定）。

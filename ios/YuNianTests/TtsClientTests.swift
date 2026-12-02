@@ -649,20 +649,28 @@ final class TtsClientTests: XCTestCase {
         }
     }
 
-    /// 失败说明要是人能读懂的（界面直接展示它）。
+    /// 失败说明要是人能读懂的（界面直接展示它），且**不能**带数据库原文 /
+    /// 原始脏值 —— 那些只写日志。
     func testStrictTtsLoadErrorMessagesAreReadable() {
-        XCTAssertEqual(
-            TtsSettingsLoadError.invalidValue(key: TtsSettings.protocolKey, value: "bogus").message,
-            "朗读设置项「接口协议」的值「bogus」无法识别"
-        )
+        let invalidProtocol = TtsSettingsLoadError.invalidValue(
+            key: TtsSettings.protocolKey, value: "bogus")
+        XCTAssertEqual(invalidProtocol.message,
+                       "朗读设置项「接口协议」无法识别，已跳过保存，原配置未改动")
+        XCTAssertFalse(invalidProtocol.message.contains("bogus"),
+                       "原始脏值不该出现在界面文案里")
+        XCTAssertTrue(invalidProtocol.logDescription.contains("bogus"))
+
         XCTAssertEqual(
             TtsSettingsLoadError.invalidValue(key: TtsSettings.formatKey, value: "ogg").message,
-            "朗读设置项「音频格式」的值「ogg」无法识别"
+            "朗读设置项「音频格式」无法识别，已跳过保存，原配置未改动"
         )
-        XCTAssertTrue(
-            TtsSettingsLoadError.unreadable("no such table: app_meta").message
-                .contains("no such table: app_meta")
-        )
+
+        let unreadable = TtsSettingsLoadError.unreadable("no such table: app_meta")
+        XCTAssertEqual(unreadable.message,
+                       "朗读设置读取失败，已跳过保存，原配置未改动")
+        XCTAssertFalse(unreadable.message.contains("no such table: app_meta"),
+                       "DB 原文只能进日志，不能上界面")
+        XCTAssertTrue(unreadable.logDescription.contains("no such table: app_meta"))
     }
 
 }

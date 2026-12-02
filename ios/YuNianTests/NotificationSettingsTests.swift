@@ -121,6 +121,74 @@ final class NotificationSettingsTests: XCTestCase {
         XCTAssertFalse(loaded.replyDoneEnabled, "写了 0 就该是关")
     }
 
+    // MARK: - 预检解析（坏数据不得被当成默认值）
+
+    /// 开关值认不出 → 整批失败，界面锁住而不是回落到默认值。
+    func testDecodeSettingsRejectsUninterpretableBool() {
+        let result = NotificationSettingsView.decodeSettings(
+            badge: "wat", replyDone: nil, dailyEnabled: nil,
+            hour: nil, minute: nil, text: nil
+        )
+        guard case .failure(.invalidBool(let key)) = result else {
+            return XCTFail("认不出的开关值必须算坏数据")
+        }
+        XCTAssertEqual(key, NotificationSettings.badgeKey)
+        XCTAssertFalse(
+            NotificationSettingsView.StoredValueError.invalidBool(key: key)
+                .message.contains("wat"),
+            "原始脏数据不该出现在界面文案里"
+        )
+    }
+
+    /// 时 / 分越界或不是整数 → 坏数据（触发器会静默不响）。
+    func testDecodeSettingsRejectsOutOfRangeTime() {
+        let hour = NotificationSettingsView.decodeSettings(
+            badge: nil, replyDone: nil, dailyEnabled: nil,
+            hour: "24", minute: nil, text: nil
+        )
+        guard case .failure(.invalidTime(let hourKey)) = hour else {
+            return XCTFail("24 点必须算坏数据")
+        }
+        XCTAssertEqual(hourKey, NotificationSettings.dailyHourKey)
+
+        let minute = NotificationSettingsView.decodeSettings(
+            badge: nil, replyDone: nil, dailyEnabled: nil,
+            hour: nil, minute: "60", text: nil
+        )
+        guard case .failure(.invalidTime(let minuteKey)) = minute else {
+            return XCTFail("60 分必须算坏数据")
+        }
+        XCTAssertEqual(minuteKey, NotificationSettings.dailyMinuteKey)
+
+        let nonNumeric = NotificationSettingsView.decodeSettings(
+            badge: nil, replyDone: nil, dailyEnabled: nil,
+            hour: "八点", minute: nil, text: nil
+        )
+        guard case .failure(.invalidTime) = nonNumeric else {
+            return XCTFail("非整数必须算坏数据")
+        }
+    }
+
+    /// 缺键 = 首次使用；同一批原始值按旧 `load` 的规则解释。
+    func testDecodeSettingsUsesSameBatchAndDefaults() throws {
+        let loaded = try NotificationSettingsView.decodeSettings(
+            badge: "0", replyDone: "true", dailyEnabled: "off",
+            hour: "08", minute: "5", text: ""
+        ).get()
+        XCTAssertFalse(loaded.badgeEnabled)
+        XCTAssertTrue(loaded.replyDoneEnabled)
+        XCTAssertFalse(loaded.dailyEnabled)
+        XCTAssertEqual(loaded.dailyHour, 8)
+        XCTAssertEqual(loaded.dailyMinute, 5)
+        XCTAssertEqual(loaded.dailyText, NotificationSettings().dailyText)
+
+        let missing = try NotificationSettingsView.decodeSettings(
+            badge: nil, replyDone: nil, dailyEnabled: nil,
+            hour: nil, minute: nil, text: nil
+        ).get()
+        XCTAssertEqual(missing, NotificationSettings(), "缺键应得到默认值")
+    }
+
     // MARK: - 角标口径
 
     /// **角标总数 = 各会话未读之和**，且思考过程不算未读（口径与列表一致）。

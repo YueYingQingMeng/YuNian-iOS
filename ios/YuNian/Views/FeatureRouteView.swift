@@ -1,5 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import os
 
 /// 用途线路 —— 四条线路各自选渠道与模型（P0 ②）。
 ///
@@ -218,8 +219,11 @@ private struct PurposeRouteDetailView: View {
                 } else if ttsLoaded {
                     ttsSection
                     autoReadSection
-                    voiceProfileSection
                 }
+                // 「按角色音色」有自己的存储键（`voice.voice.<角色 id>`），
+                // 与七个朗读设置键无关 —— 七键读失败时它仍然可见可编辑，
+                // 不能被一起锁死。它引用的全局音色在失败时未知，只影响占位文案。
+                voiceProfileSection
             }
 
             if let status {
@@ -519,6 +523,13 @@ private struct PurposeRouteDetailView: View {
 
     /// 试听当前设置（先停掉上一次；缺 Key 等前置条件直接给出可读原因）。
     private func previewVoice(voice: String) {
+        // 七项朗读设置没读出来时 `tts` 还是默认值：拿它试听会得到与实际配置
+        // 不符的声音，也掩盖了"读取失败"这件事。按角色音色一节仍可编辑，
+        // 但试听要等设置读成功（返回上一页再进来会重试）。
+        if purpose == .tts, !ttsLoaded {
+            status = ttsLoadError?.message ?? "朗读设置尚未读取成功，暂不能试听。"
+            return
+        }
         guard let repo = environment.apiConfigs else { return }
         if previewer.state.isBusy {
             previewer.stop()
@@ -688,6 +699,9 @@ private struct PurposeRouteDetailView: View {
 /// 这只是解释方式，不是解析失败，不为它引入与正常保存路径不同的行为。
 enum TtsSettingsStrictLoader {
 
+    /// 读库失败的具体原因（SQL 错误等）只进日志，不上界面。
+    private static let log = Logger(subsystem: "com.yunian.ai", category: "tts")
+
     static func load(from repo: ApiConfigRepository) -> Result<TtsSettings, TtsSettingsLoadError> {
         do {
             var settings = TtsSettings()
@@ -718,6 +732,8 @@ enum TtsSettingsStrictLoader {
             }
             return .success(settings)
         } catch {
+            // 数据库原文只进日志：界面上它既不可读，也属于内部实现细节。
+            log.error("朗读设置读取失败：\(error.localizedDescription, privacy: .public)")
             return .failure(.unreadable(error.localizedDescription))
         }
     }
@@ -731,12 +747,26 @@ enum TtsSettingsLoadError: Error, Equatable {
     case invalidValue(key: String, value: String)
 
     /// 面向用户的一句话。
+    ///
+    /// ⚠️ **不带数据库原文 / 原始值**：`unreadable` 的 detail 里可能有 SQL 错误
+    /// 与内部路径，`invalidValue` 的 value 是库里的脏数据 —— 对用户没有意义，
+    /// 也不该出现在界面上。原文只由 `TtsSettingsStrictLoader` 写进日志。
     var message: String {
         switch self {
+        case .unreadable:
+            return "朗读设置读取失败，已跳过保存，原配置未改动"
+        case .invalidValue(let key, _):
+            return "朗读设置项「\(Self.label(for: key))」无法识别，已跳过保存，原配置未改动"
+        }
+    }
+
+    /// 写日志用的描述（含数据库原文），**不要**展示到界面。
+    var logDescription: String {
+        switch self {
         case .unreadable(let detail):
-            return "读取朗读设置失败（\(detail)）"
+            return "读库失败：\(detail)"
         case .invalidValue(let key, let value):
-            return "朗读设置项「\(Self.label(for: key))」的值「\(value)」无法识别"
+            return "键 \(key) 的值「\(value)」无法识别"
         }
     }
 

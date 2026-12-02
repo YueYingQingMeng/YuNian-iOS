@@ -292,6 +292,25 @@ struct CharacterCardImportView: View {
     /// 用户在确认弹窗里选了「覆盖并导入」。
     private func confirmOverwrite(_ request: OverwriteRequest) {
         pendingOverwrite = nil
+        guard let database = environment.database else {
+            notice = "运行环境未就绪"
+            return
+        }
+        // 写入前复核：弹窗描述的那一行必须仍然存在且 id 未变，
+        // 否则可能覆盖到弹窗里没描述的内容。
+        do {
+            let plan = try CharacterCardImporter.worldbookPlanChecked(
+                for: request.preview, database: database
+            )
+            guard let current = plan.existing,
+                  current.id == request.existing.id else {
+                notice = "目标世界书已被修改或删除，本次未导入"
+                return
+            }
+        } catch {
+            notice = "无法确认目标世界书状态，本次未导入"
+            return
+        }
         commit(request.preview, worldbookName: request.worldbookName)
     }
 
