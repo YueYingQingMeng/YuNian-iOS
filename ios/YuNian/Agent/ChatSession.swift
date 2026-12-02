@@ -241,6 +241,19 @@ final class ChatSession: ObservableObject {
     /// nil 时回合仍能跑，但没有伴侣人设（Rust 侧人设注入会缺失）。
     var companionId: Int64?
 
+    /// 最近一次 `send` 是否把用户消息追加进了内存数组。
+    ///
+    /// 与 `didPersist…` 分开：重试/重新生成要**同时**避免"重复气泡"与"重复落库"，
+    /// 只拦一个就会出现「库里一条、界面两条」或反过来。
+    private(set) var didAppendUserMessageForLastSend = false
+
+    /// 最近一次 `send` 是否真的写入了用户消息。
+    ///
+    /// 重试的语义是「把刚才那条再发一次」，而失败的那次**已经把用户消息
+    /// 落库了**（插入在发请求之前）。不跳过插入就会重复：界面两个气泡、
+    /// 历史里两遍同一句话，模型看到两次提问。
+    private(set) var didPersistUserMessageForLastSend = false
+
     private let log = Logger(subsystem: "com.yunian.ai", category: "chat")
 
     init(companionId: Int64? = nil) {
@@ -309,7 +322,15 @@ final class ChatSession: ObservableObject {
     ///   此前 `AgentTurnRequest.image` 一直写死 `nil`，所以聊天里的图片
     ///   只能是 AI 生成的，用户没法发图给模型看。
     func send(_ text: String, attachment: MessageAttachment? = nil,
-              in environment: AppEnvironment) async {
+              in environment: AppEnvironment,
+              insertUserMessage: Bool = true,
+              appendUserMessage: Bool = true) async {
+        // ⚠️ 两个标志必须在**任何早退之前**复位。
+        // 早退（Agent 未就绪 / 安全门拦截）既没插库也没 append，
+        // 若沿用上一次的值，重试会误判"已在库里/已显示"。
+        didPersistUserMessageForLastSend = false
+        didAppendUserMessageForLastSend = false
+
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // 带图时允许空文本（"发一张图给它看"本身就是完整意图）
         guard !trimmed.isEmpty || attachment != nil, !isRunning else { return }
@@ -356,9 +377,12 @@ final class ChatSession: ObservableObject {
         // 带图时先落盘，拿到文件名再落库 —— 图片按「消息 id 或时间戳」命名，
         // 与 `Message.imageData` 的回读约定一致（见 `ChatSession` 里 imageData 的读取）。
         // 落盘后拿到文件名与最终 URL（第 253 轮：语音消息要 URL 才能播）。
-        let savedAttachment = attachment.flatMap { saveAttachment($0) }
+        // 重试/重新生成时消息已经在内存里，附件也早已落过盘 ——
+        // 再存一份只会多出一个永不引用的孤儿文件。
+        let savedAttachment = (insertUserMessage || appendUserMessage)
+            ? attachment.flatMap { saveAttachment($0) } : nil
         let attachmentFileName = savedAttachment?.fileName
-        if let repo = messageRepository(for: environment) {
+        if insertUserMessage, let repo = messageRepository(for: environment) {
             do {
                 _ = try repo.insert(
                     conversationId: conversationId,
@@ -374,13 +398,15 @@ final class ChatSession: ObservableObject {
                     searchContent: trimmed,
                     attachmentFileName: attachmentFileName
                 )
+                didPersistUserMessageForLastSend = true
             } catch {
                 log.error("用户消息落库失败：\(error.localizedDescription, privacy: .public)")
             }
         }
 
-        messages.append(Message(
-            role: .user,
+        if appendUserMessage {
+            messages.append(Message(
+                role: .user,
             text: trimmed,
             imageData: attachment?.kind == .image ? attachment?.data : nil,
             // ⚠️ 参数顺序必须与 `Message` 的属性声明顺序一致
@@ -393,9 +419,11 @@ final class ChatSession: ObservableObject {
                 ? Self.mediaDuration(from: savedAttachment?.url) : nil,
             // 视频（发视频）：URL 供气泡首帧/播放，时长从落盘后的文件读。
             videoURL: attachment?.kind == .video ? savedAttachment?.url : nil,
-            videoDuration: attachment?.kind == .video
-                ? Self.mediaDuration(from: savedAttachment?.url) : nil
-        ))
+                videoDuration: attachment?.kind == .video
+                    ? Self.mediaDuration(from: savedAttachment?.url) : nil
+            ))
+            didAppendUserMessageForLastSend = true
+        }
         // ⚠️ 缓冲与回合标志的复位已移进 `performTurn` ——
         // "确认后重跑"也要复位，放在这里会漏掉那条路径。
 
@@ -1280,7 +1308,7 @@ final class ChatSession: ObservableObject {
                 // （`loadHistory` 的 pairing），没有正文行的话那一行会被
                 // "行序兜底"挂到**下一轮**的助手消息上 —— 思考过程就跑错轮了。
                 // 渲染层对"正文为空但有思考过程"的消息不画气泡（见 ChatView）。
-                _ = try repo.insert(
+                let storedId = try repo.insert(
                     conversationId: companionId ?? 0,
                     conversationType: .chat,
                     isFromUser: false,
@@ -1290,6 +1318,14 @@ final class ChatSession: ObservableObject {
                     searchContent: text,
                     turnId: turnId
                 )
+                // ⚠️ 必须回填：刚生成的助手消息此前没有 `storedId`，
+                // 于是「删除这一条」和「重新生成」都对最新回复**点不动**
+                // （删除需要 storedId，拿不到就直接 return false）。
+                if let index = messages.lastIndex(where: {
+                    $0.turnId == turnId && $0.role != .user
+                }) {
+                    messages[index].storedId = storedId
+                }
 
                 // ⚠️ 第 202 轮：思考过程**必须落库**。
                 //
@@ -1404,6 +1440,18 @@ final class ChatSession: ObservableObject {
     /// `Message` 没有 dbId 字段，只能用「role + text + 类型」近似判重。
     /// 精确去重需要给 `Message` 加 `messageId` —— 那会动所有构造点，
     /// 不是一行能完事，属下轮。
+    /// 从内存展示列表移除一条消息（库删除后调用）。
+    ///
+    /// ## 为什么需要它
+    /// `loadHistory` 只把"库里、内存没有"的行**补到头部**，从不清空内存 ——
+    /// 删库后消息仍留在 `messages` 里，既继续显示，也会被
+    /// `historyForRequest`（读内存）送进下一轮请求。
+    @discardableResult
+    func removeMessage(_ message: Message) -> Bool {
+        messages.removeAll { $0.id == message.id }
+        return true
+    }
+
     func loadHistory(from environment: AppEnvironment, limit: Int = 100) {
         guard companionId != nil else { return }     // 未绑定伴侣无从查
         guard let repo = messageRepository(for: environment) else { return }

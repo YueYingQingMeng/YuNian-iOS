@@ -32,6 +32,45 @@ final class MessageDeletionTests: XCTestCase {
                         type: "text", content: text, searchContent: text)
     }
 
+    /// 删除某回合的 REASONING 行：正文行不受影响，FTS 同步清掉。
+    ///
+    /// 重新生成会删掉上一轮助手回复；如果只删正文、留下思考过程行，
+    /// 重启后 `loadHistory` 的配对兜底可能把旧思考过程挂到新回复上。
+    func testDeleteByTurnRemovesOnlyReasoningRows() throws {
+        let (messages, _, companions, database, dir) = try makeEnv()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let id = try companions.create(name: "阿念", personality: "温柔")
+
+        let turnId = "turn-abc"
+        let textId = try messages.insert(
+            conversationId: id, conversationType: .chat, isFromUser: false,
+            senderId: id, type: "TEXT", content: "正文", searchContent: "正文",
+            turnId: turnId
+        )
+        let reasoningId = try messages.insert(
+            conversationId: id, conversationType: .chat, isFromUser: false,
+            senderId: id, type: "REASONING", content: "思考过程",
+            searchContent: "思考过程", turnId: turnId
+        )
+
+        try messages.deleteByTurn(turnId: turnId, type: ChatSession.reasoningType)
+
+        let rows = try database.pool.read { db in
+            try Row.fetchAll(db, sql: "SELECT id, type FROM messages ORDER BY id")
+        }
+        let ids = rows.map { $0["id"] as Int64 }
+        XCTAssertEqual(ids, [textId], "只该剩下正文行")
+        XCTAssertFalse(ids.contains(reasoningId))
+
+        // FTS 里的 REASONING 行也要一起清掉（否则搜得到、点不开）
+        let ftsCount = try database.pool.read { db in
+            try Int.fetchOne(db, sql:
+                "SELECT count(*) FROM message_search_index WHERE rowid = ?",
+                arguments: [reasoningId]) ?? -1
+        }
+        XCTAssertEqual(ftsCount, 0)
+    }
+
     // MARK: - 只删这一条
 
     func testDeleteOneMessageLeavesTheRest() throws {

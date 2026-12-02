@@ -365,11 +365,19 @@ final class ChatViewModel: ObservableObject {
         guard let repo = environment.messages else { return false }
         do {
             try repo.delete(messageId: storedId)
+            // 同一回合的 REASONING 行也要删：否则重启后 `loadHistory` 的
+            // 配对兜底可能把旧思考过程挂到下一轮回复上。
+            if let turnId = message.turnId {
+                try? repo.deleteByTurn(turnId: turnId, type: ChatSession.reasoningType)
+            }
         } catch {
             notice = "删除失败，请稍后重试"
             return false
         }
-        // 重灌：界面与请求都从库重建，避免两份状态不一致
+        // ⚠️ 必须显式从内存移除：`loadHistory` 只补头部、从不清空内存，
+        // 删库后消息仍会显示、也仍会被 `historyForRequest`（读内存）送进模型。
+        session.removeMessage(message)
+        // 再重灌一次，补齐可能因分页没进内存的旧行
         session.loadHistory(from: environment, limit: 100)
         notice = "已删除这一条"
         return true
@@ -507,6 +515,17 @@ final class ChatViewModel: ObservableObject {
     struct FailedTurn: Equatable {
         let text: String
         let attachment: MessageAttachment?
+        /// 失败那次是否已经把用户消息写进库。
+        ///
+        /// 为真时重试必须**跳过插入** —— 否则会重复：两个用户气泡、
+        /// 历史里同一句话出现两遍、模型看到两次提问。
+        var userMessagePersisted = false
+        /// 失败那次是否已经把用户气泡追加进内存数组。
+        ///
+        /// 与 `userMessagePersisted` 必须分开判断：
+        /// - 只拦库 → 界面仍会多一个气泡
+        /// - 只拦内存 → 库里多一行（重启后又冒出来）
+        var userMessageAppended = false
     }
 
     /// 最近一次失败的回合（nil = 没有可重试的）。
@@ -527,11 +546,19 @@ final class ChatViewModel: ObservableObject {
 
         sendTask = Task { [weak self] in
             guard let self else { return }
-            await self.session.send(failed.text, attachment: failed.attachment, in: self.environment)
+            await self.session.send(
+                failed.text,
+                attachment: failed.attachment,
+                in: self.environment,
+                insertUserMessage: !failed.userMessagePersisted,
+                appendUserMessage: !failed.userMessageAppended
+            )
             if !Task.isCancelled {
                 self.updatePhase()
                 self.markRead()
                 self.notifyReplyIfNeeded()
+                // 成功（没有新错误）→ 快照作废，避免后续生图等错误复用旧快照
+                if self.session.lastError == nil { self.pendingRetrySnapshot = nil }
             }
         }
     }
@@ -588,8 +615,12 @@ final class ChatViewModel: ObservableObject {
             return
         }
 
-        // 删掉那条助手回复（显示层 + 库）
-        _ = deleteMessage(lastAssistant)
+        // 删掉那条助手回复（显示层 + 库）。删失败就别发 ——
+        // 否则会在旧回复还在的情况下再生成一条，变成两条助手消息。
+        guard deleteMessage(lastAssistant) else {
+            reportError("上一轮回复删除失败，请重试")
+            return
+        }
         // 重发用户那句话
         failedTurn = nil
         errorMessage = nil
@@ -600,11 +631,18 @@ final class ChatViewModel: ObservableObject {
 
         sendTask = Task { [weak self] in
             guard let self else { return }
-            await self.session.send(text, attachment: attachment, in: self.environment)
+            // ⚠️ 两个开关都要关：原用户消息已经在**库里和界面上**，
+            // 这里只是"把同一句话再问一遍"。
+            await self.session.send(
+                text, attachment: attachment, in: self.environment,
+                insertUserMessage: false,
+                appendUserMessage: false
+            )
             if !Task.isCancelled {
                 self.updatePhase()
                 self.markRead()
                 self.notifyReplyIfNeeded()
+                if self.session.lastError == nil { self.pendingRetrySnapshot = nil }
             }
         }
     }
@@ -627,11 +665,13 @@ final class ChatViewModel: ObservableObject {
 
         sendTask = Task { [weak self] in
             guard let self else { return }
+            // 正常发送：落库 + 追加内存气泡（默认行为）。
             await self.session.send(text, attachment: attachment, in: self.environment)
             if !Task.isCancelled {
                 self.updatePhase()
                 self.markRead()
                 self.notifyReplyIfNeeded()
+                if self.session.lastError == nil { self.pendingRetrySnapshot = nil }
             }
         }
     }
@@ -761,7 +801,20 @@ final class ChatViewModel: ObservableObject {
                 self?.errorMessage = value
                 // 第 246 轮：失败时记下"能重试的那一份"。
                 // 此前网络一断那条消息就废了 —— 只能重打一遍。
-                self?.failedTurn = self?.pendingRetrySnapshot
+                if var snapshot = self?.pendingRetrySnapshot {
+                    // ⚠️ 用 OR 累积：重试这一趟本身可能"没插库/没 append"，
+                    // 但消息在更早的那次尝试里已经写过了。直接覆盖会丢掉这个事实。
+                    snapshot.userMessagePersisted =
+                        snapshot.userMessagePersisted
+                        || (self?.session.didPersistUserMessageForLastSend ?? false)
+                    snapshot.userMessageAppended =
+                        snapshot.userMessageAppended
+                        || (self?.session.didAppendUserMessageForLastSend ?? false)
+                    self?.failedTurn = snapshot
+                    // 快照一次性消费：后续非发送来源的错误（生图等）
+                    // 不应再把它变回"可重试项"。
+                    self?.pendingRetrySnapshot = nil
+                }
             }
             .store(in: &cancellables)
 

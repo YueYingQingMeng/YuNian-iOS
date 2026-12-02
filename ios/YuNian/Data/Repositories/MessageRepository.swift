@@ -253,6 +253,26 @@ final class MessageRepository {
         }
     }
 
+    /// 删除同一回合的指定类型行（重新生成/删除助手回复时清掉 REASONING）。
+    ///
+    /// FTS 索引按 rowid 维护，这里先删索引再删行，与 `delete(messageId:)` 同序。
+    func deleteByTurn(turnId: String, type: String) throws {
+        try database.pool.write { db in
+            try db.execute(sql: """
+            DELETE FROM message_search_index WHERE rowid IN (
+              SELECT id FROM messages WHERE turnId = ? AND type = ?
+            )
+            """, arguments: [turnId, type])
+            try db.execute(sql: """
+            DELETE FROM message_bodies WHERE messageId IN (
+              SELECT id FROM messages WHERE turnId = ? AND type = ?
+            )
+            """, arguments: [turnId, type])
+            try db.execute(sql: "DELETE FROM messages WHERE turnId = ? AND type = ?",
+                           arguments: [turnId, type])
+        }
+    }
+
     /// 清空一个会话。
     ///
     /// ⚠️ **FTS 必须先删**：其子查询依赖 `messages` / `archived_messages` 仍然存在。
