@@ -77,17 +77,55 @@ struct WorldbookRepository {
         return (books.count, books.filter(\.enabled).count)
     }
 
+    // MARK: - 按名查询（导入覆盖确认用）
+
+    /// `save` 与 `findByName` 共用的名称归一化。
+    ///
+    /// 去首尾空白；空名称仍回落「未命名世界书」—— 这是 `save` 的**既有语义**，
+    /// 不能改（角色卡等调用方依赖它）。导入界面会在调用 `save` 之前先用
+    /// `WorldbookImportNaming` 把空名称换成唯一的序号名，所以正常导入
+    /// 不会走到这个兜底（兜底只保护直接调用仓储的路径）。
+    static func resolvedName(_ name: String) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "未命名世界书" : trimmed
+    }
+
+    /// 按名称找一本（查重口径与 `save` 完全一致，包括空名称的回落）。
+    ///
+    /// 导入方在写入前用它在**只读事务**里比对：查到就不写库，先弹确认；
+    /// 取消则数据库保持原样。这里故意复用 `save` 的 `LIMIT 1` 查询，
+    /// 保证「弹窗里说会被覆盖的那一行」就是 `save` 真正会 UPDATE 的那一行。
+    func findByName(_ name: String) -> Book? {
+        let finalName = Self.resolvedName(name)
+        return (try? database.pool.read { db in
+            try Row.fetchOne(db, sql: """
+                SELECT id, name, json, enabled, companionId, updatedAt
+                FROM worldbooks WHERE name = ? LIMIT 1
+                """, arguments: [finalName]).map(row(from:))
+        }) ?? nil
+    }
+
+    /// 库里所有世界书名（导入时生成唯一回落名用）。
+    func existingNames() -> Set<String> {
+        (try? database.pool.read { db in
+            try String.fetchAll(db, sql: "SELECT name FROM worldbooks")
+        }).map(Set.init) ?? []
+    }
+
     // MARK: - 写
 
     /// 新建（或按名字覆盖）一本世界书，返回新行的 id（失败 -1）。
     ///
     /// - Parameter replaceExistingID: 传 nil 时按名字查重：同名则覆盖（避免导入两次出现两本）。
+    ///
+    /// ⚠️ 按名覆盖是**仓储语义**，这里不弹确认也不阻止覆盖：角色卡导入等路径
+    /// 依赖它做幂等。用户可见的「同名导入」路径（`WorldbookImportView`）必须在
+    /// 调用前用 `findByName` 查一次并让用户确认；可见性与安全策略属于调用方。
     @discardableResult
     func save(name: String, json: String, companionId: Int64? = nil,
               replaceExistingID: Int64? = nil) -> Int64 {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
-        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let finalName = trimmedName.isEmpty ? "未命名世界书" : trimmedName
+        let finalName = Self.resolvedName(name)
         do {
             return try database.pool.write { db -> Int64 in
                 var targetId = replaceExistingID

@@ -220,4 +220,111 @@ final class WorldbookLibraryTests: XCTestCase {
         XCTAssertEqual(repo.activeGlobalBook()?.id, id,
                        "activeGlobalBook 不按归属过滤（与引擎查询一致）—— 归属只影响按伴侣合成")
     }
+
+    // MARK: - B17：同名导入确认 / 空名称
+
+    /// 导入名称的纯逻辑：手填 → JSON 自带 → 唯一回落名。
+    func testImportNameResolution() {
+        XCTAssertEqual(
+            WorldbookImportNaming.resolve(typed: "手填", suggested: "JSON 名", existing: []),
+            "手填", "手填名称优先")
+        XCTAssertEqual(
+            WorldbookImportNaming.resolve(typed: "  ", suggested: "JSON 名", existing: []),
+            "JSON 名", "手填为空时采用 JSON 里的 name")
+        XCTAssertEqual(
+            WorldbookImportNaming.resolve(typed: "", suggested: "   ", existing: []),
+            "未命名世界书", "两边都为空 → 首个回落名")
+        XCTAssertEqual(
+            WorldbookImportNaming.resolve(typed: "", suggested: "",
+                                          existing: ["未命名世界书"]),
+            "未命名世界书 2", "已有回落名时加序号")
+        XCTAssertEqual(
+            WorldbookImportNaming.resolve(typed: "", suggested: "",
+                                          existing: ["未命名世界书", "未命名世界书 2",
+                                                     "未命名世界书 4"]),
+            "未命名世界书 3", "跳过空隙，取第一个不冲突的序号")
+    }
+
+    /// 同名第二次导入：确认（= 调用 save）之前库必须原样；确认后覆盖同一行并更新归属。
+    ///
+    /// 对应 `WorldbookImportView.save()` 的决策顺序：
+    /// `resolve` → `findByName`（只读）→ 弹确认 → 用户点「覆盖」才 `save`。
+    func testSameNameSecondImportDoesNotWriteBeforeConfirmation() throws {
+        let (database, dir) = try makeDatabase()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let repo = WorldbookRepository(database: database)
+
+        // 第一次导入：角色专属
+        let firstId = repo.save(name: "设定集", json: Self.mapForm, companionId: 7)
+        XCTAssertGreaterThan(firstId, 0)
+
+        // 第二次导入同名（内容与归属都不同）：调用方只做只读查重
+        let finalName = WorldbookImportNaming.resolve(
+            typed: "", suggested: "设定集", existing: repo.existingNames())
+        XCTAssertEqual(finalName, "设定集")
+        let existing = try XCTUnwrap(repo.findByName(finalName),
+                                     "查重必须命中已存在的那一本")
+        XCTAssertEqual(existing.id, firstId)
+
+        // 确认前：JSON / 归属 / 行数都不许变
+        XCTAssertEqual(repo.list().count, 1)
+        XCTAssertEqual(repo.findByName("设定集")?.json, Self.mapForm)
+        XCTAssertEqual(repo.findByName("设定集")?.companionId, 7,
+                       "确认前不能改归属")
+
+        // 用户点「覆盖」→ save 按名覆盖同一行
+        let overwrittenId = repo.save(name: finalName, json: Self.arrayForm, companionId: 9)
+        XCTAssertEqual(overwrittenId, firstId, "覆盖的是同一行，不新增")
+        XCTAssertEqual(repo.list().count, 1)
+        let updated = try XCTUnwrap(repo.findByName("设定集"))
+        XCTAssertEqual(updated.json, Self.arrayForm)
+        XCTAssertEqual(updated.companionId, 9, "覆盖会把归属改成新导入的归属")
+    }
+
+    /// 空名称的两本书不能互相覆盖：名称解析生成序号名，落库各自一行。
+    func testAnonymousImportsDoNotOverwriteEachOther() throws {
+        let (database, dir) = try makeDatabase()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let repo = WorldbookRepository(database: database)
+
+        // 第一本：手填与 JSON 名都为空
+        let first = WorldbookImportNaming.resolve(
+            typed: "", suggested: "", existing: repo.existingNames())
+        XCTAssertEqual(first, "未命名世界书")
+        let firstId = repo.save(name: first, json: Self.mapForm, companionId: 7)
+        XCTAssertGreaterThan(firstId, 0)
+
+        // 第二本同样没有名字：必须生成序号名，而不是复用「未命名世界书」
+        let second = WorldbookImportNaming.resolve(
+            typed: "  ", suggested: "", existing: repo.existingNames())
+        XCTAssertEqual(second, "未命名世界书 2")
+        let secondId = repo.save(name: second, json: Self.arrayForm, companionId: nil)
+        XCTAssertGreaterThan(secondId, 0)
+        XCTAssertNotEqual(secondId, firstId)
+
+        XCTAssertEqual(repo.list().count, 2, "两本匿名书必须各占一行")
+        XCTAssertEqual(repo.findByName("未命名世界书")?.json, Self.mapForm,
+                       "第一本不能被第二本覆盖")
+        XCTAssertEqual(repo.findByName("未命名世界书 2")?.json, Self.arrayForm)
+        XCTAssertEqual(repo.findByName("未命名世界书")?.companionId, 7)
+    }
+
+    /// `findByName` 的查重口径必须与 `save` 完全一致（trim + 空名称回落），
+    /// 否则弹窗说的是一本、实际覆盖的是另一本。
+    func testFindByNameUsesSaveNormalization() throws {
+        let (database, dir) = try makeDatabase()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let repo = WorldbookRepository(database: database)
+
+        let id = repo.save(name: "  设定集  ", json: Self.mapForm)
+        XCTAssertEqual(repo.findByName("设定集")?.id, id, "save 会 trim，查询也必须 trim")
+        XCTAssertEqual(repo.findByName("  设定集 ")?.id, id)
+        XCTAssertEqual(repo.existingNames(), ["设定集"])
+
+        // 空名称在仓储层的既有回落语义不变
+        _ = repo.save(name: "   ", json: Self.arrayForm)
+        XCTAssertEqual(repo.findByName("")?.name, "未命名世界书")
+        XCTAssertEqual(repo.findByName("   ")?.name, "未命名世界书")
+        XCTAssertEqual(repo.existingNames(), ["设定集", "未命名世界书"])
+    }
 }

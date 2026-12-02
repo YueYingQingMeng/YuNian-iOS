@@ -525,12 +525,53 @@ struct WorldbookDetailView: View {
 
 // MARK: - 导入
 
+/// 导入时的名称决策（B17）。
+///
+/// ## 为什么空名称生成序号名，而不是继续共用「未命名世界书」
+/// 「未命名世界书」是 `save` 的回落名。对导入来说它不是一个身份：
+/// 两份都叫它、内容不同的书会被查重当成同一本，第二次导入**静默整本覆盖**第一本。
+/// 这里改成「未命名世界书」「未命名世界书 2」…，每次导入都占一行，谁也不会覆盖谁。
+///
+/// ## 为什么不直接拒绝空名称、让用户先起名
+/// 名称在表单里本来就是可选字段（留空会自动采用 JSON 里的 `name`），
+/// JSON 里也可能没有 `name`。拒绝导入等于给一条原本能成功的路径加一道
+/// 用户此时无从决策的关卡（很多人只是想把书导进来，不在乎名字）；
+/// 自动加序号既保住「导入成功」，又保住「不覆盖任何已有书」，是最不意外的选择。
+///
+/// ## 为什么独立成纯函数
+/// `.confirmationDialog` 的交互难以直接单测，但「最终用哪个名字查重 / 写库」
+/// 才是决定会不会覆盖的关键 —— 把它抽出来就能脱离 SwiftUI 验证。
+enum WorldbookImportNaming {
+
+    /// 解析顺序：手填名称 → JSON 自带 `name` → 唯一回落名。
+    static func resolve(typed: String, suggested: String, existing: Set<String>) -> String {
+        let typed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !typed.isEmpty { return typed }
+        let suggested = suggested.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !suggested.isEmpty { return suggested }
+        return uniqueFallback(existing: existing)
+    }
+
+    /// 「未命名世界书」→「未命名世界书 2」→「未命名世界书 3」…
+    static func uniqueFallback(existing: Set<String>, base: String = "未命名世界书") -> String {
+        guard existing.contains(base) else { return base }
+        var index = 2
+        while existing.contains("\(base) \(index)") { index += 1 }
+        return "\(base) \(index)"
+    }
+}
+
 /// 粘贴一份世界书 JSON 导入。
 ///
 /// ## 为什么先做"粘贴"
 /// 文件导入要处理安全作用域 URL；结构化逐条编辑要先把 `entryToJson` 的
 /// 13 个字段写回契约完整移植（否则会把用户的条目写坏）。两者都留给后续，
 /// 这一版只保证**入库这条路是对的**：校验 → 落库 → 下回合生效。
+///
+/// ## B17：同名覆盖必须先确认
+/// 仓储的 `save` 按名查重并整本覆盖（含 `companionId`），这是给幂等路径
+/// （角色卡导入）保留的语义。本界面在调用 `save` **之前**用 `findByName`
+/// 只读查一次：同名就挂起请求、弹确认；取消则一个字节都不写。
 struct WorldbookImportView: View {
 
     var onSaved: () -> Void
@@ -544,6 +585,19 @@ struct WorldbookImportView: View {
     @State private var companionId: Int64?
     @State private var draft = ""
     @State private var notice: String?
+    /// 保存时发现同名：先挂起等待确认。挂起期间**不写库**。
+    @State private var pendingOverwrite: OverwriteRequest?
+
+    /// 待确认的覆盖请求。
+    ///
+    /// 保存 JSON / 归属的**快照**：弹窗弹出后即使用户状态变化，
+    /// 确认写入的也必须是弹窗里描述的那一份内容。
+    private struct OverwriteRequest {
+        let name: String
+        let json: String
+        let companionId: Int64?
+        let existing: WorldbookRepository.Book
+    }
 
     enum Scope: String, CaseIterable, Identifiable {
         case global, companion
@@ -621,6 +675,29 @@ struct WorldbookImportView: View {
                               || (scope == .companion && companionId == nil))
             }
         }
+        // B17：同名覆盖确认。
+        // 用 `presenting:` 把请求快照直接交给按钮动作 —— 不依赖
+        // isPresented 置 false 与动作执行谁先谁后（点「覆盖」必须真的写）。
+        .confirmationDialog("将覆盖已有世界书？",
+                            isPresented: Binding(
+                                get: { pendingOverwrite != nil },
+                                set: { if !$0 { pendingOverwrite = nil } }),
+                            titleVisibility: .visible,
+                            presenting: pendingOverwrite) { request in
+            Button("覆盖", role: .destructive) {
+                confirmOverwrite(request)
+            }
+            Button("取消", role: .cancel) {
+                // 不写库：保留表单内容，用户可以改名后再保存。
+                pendingOverwrite = nil
+                notice = "已取消，未写入任何内容。"
+            }
+        } message: { request in
+            Text("""
+            将覆盖已有世界书《\(request.existing.name)》（含归属角色）。
+            它的 JSON 与全部条目会被整本替换，归属从「\(ownerText(request.existing.companionId))」改为「\(ownerText(request.companionId))」；原内容与旧归属不会保留。
+            """)
+        }
     }
 
     private var companionList: [CompanionRepository.Companion] {
@@ -628,17 +705,62 @@ struct WorldbookImportView: View {
         return (try? repo.fetchAll()) ?? []
     }
 
+    /// 归属文案（与列表页同一规则：读不到名字才退回 id）。
+    private func ownerText(_ companionId: Int64?) -> String {
+        guard let id = companionId else { return "全局" }
+        if let companion = companionList.first(where: { $0.id == id }) {
+            return "角色：\(companion.name)"
+        }
+        return "角色 #\(id)"
+    }
+
+    /// 保存按钮：先解析最终名称并**只读**查重。
+    ///
+    /// - 没查到同名 → 直接写；
+    /// - 查到同名 → 只挂起确认请求，**不写库**；用户点「覆盖」才走 `confirmOverwrite`。
+    ///
+    /// 查重放在调用方（而不是仓储）是刻意的：`save` 的按名覆盖语义
+    /// 被角色卡导入等幂等路径依赖，不能动；「要不要问用户」是界面策略。
     private func save() {
         guard let database = environment.database else {
             notice = "运行环境未就绪"
             return
         }
-        let finalName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let id = WorldbookRepository(database: database).save(
-            name: finalName.isEmpty ? WorldbookRuntimeSync.bookName(draft) : finalName,
-            json: draft,
-            companionId: scope == .companion ? companionId : nil
+        let repo = WorldbookRepository(database: database)
+        let finalName = WorldbookImportNaming.resolve(
+            typed: name,
+            suggested: WorldbookRuntimeSync.bookName(draft),
+            existing: repo.existingNames()
         )
+        let finalCompanionId = scope == .companion ? companionId : nil
+        if let existing = repo.findByName(finalName) {
+            pendingOverwrite = OverwriteRequest(
+                name: finalName,
+                json: draft,
+                companionId: finalCompanionId,
+                existing: existing
+            )
+            return
+        }
+        write(name: finalName, json: draft, companionId: finalCompanionId, repo: repo)
+    }
+
+    /// 用户在确认弹窗里选了「覆盖」。
+    private func confirmOverwrite(_ request: OverwriteRequest) {
+        guard let database = environment.database else {
+            notice = "运行环境未就绪"
+            return
+        }
+        pendingOverwrite = nil
+        write(name: request.name, json: request.json,
+              companionId: request.companionId,
+              repo: WorldbookRepository(database: database))
+    }
+
+    /// 真正落库（新建或按名覆盖，语义由仓储决定）。
+    private func write(name: String, json: String, companionId: Int64?,
+                       repo: WorldbookRepository) {
+        let id = repo.save(name: name, json: json, companionId: companionId)
         guard id > 0 else {
             notice = "保存失败（见 App 日志 repo.worldbook）"
             return
