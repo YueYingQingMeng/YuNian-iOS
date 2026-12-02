@@ -585,36 +585,33 @@ struct MeView: View {
             LabeledContent("版本", value: Self.appVersion)
             LabeledContent("引擎", value: "Rust Agent + SwiftUI")
             // 检查更新（第 258 轮）：App 未上架，唯一真实的更新源是 GitHub Release。
-            checkUpdateRow
-        }
-    }
-
-    /// 「检查更新」行。
-    ///
-    /// ## 为什么是手动触发
-    /// 用户没要求就不该发网络请求；iOS 也没有后台常驻，只能"打开 App 时查"。
-    /// 所以做成一行可点，点了才查。
-    @ViewBuilder
-    private var checkUpdateRow: some View {
-        Button {
-            Task { await runUpdateCheck() }
-        } label: {
-            HStack {
-                Label("检查更新", systemImage: "arrow.triangle.2.circlepath")
-                Spacer()
-                if isCheckingUpdate {
-                    ProgressView().controlSize(.small)
-                } else if let summary = updateSummary {
-                    Text(summary)
-                        .font(.caption)
-                        .foregroundStyle(updateIsGood ? YNTheme.palette(scheme).success
-                                                       : YNTheme.palette(scheme).textSecondary)
-                        .lineLimit(1)
+            //
+            // 这里直接内联而不是抽成 `@ViewBuilder` 计算属性：本行要读
+            // `isCheckingUpdate` / `updateSummary` / `updateIsGood` 三个
+            // `@State`，内联最直白。抽出去当然也能编译通过 ——
+            // 这只是可读性取舍，不是"不抽就不渲染"。
+            //
+            // 实测（模拟器）：点这一行 → 请求 GitHub → 回显「已是最新 1.0.0」。
+            Button {
+                Task { await runUpdateCheck() }
+            } label: {
+                HStack {
+                    Label("检查更新", systemImage: "arrow.triangle.2.circlepath")
+                    Spacer()
+                    if isCheckingUpdate {
+                        ProgressView().controlSize(.small)
+                    } else if let summary = updateSummary {
+                        Text(summary)
+                            .font(.caption)
+                            .foregroundStyle(updateIsGood ? YNTheme.palette(scheme).success
+                                                           : YNTheme.palette(scheme).textSecondary)
+                            .lineLimit(1)
+                    }
                 }
             }
+            .disabled(isCheckingUpdate)
+            .accessibilityHint("查询 GitHub 上是否有新版本")
         }
-        .disabled(isCheckingUpdate)
-        .accessibilityHint("查询 GitHub 上是否有新版本")
     }
 
     private func runUpdateCheck() async {
