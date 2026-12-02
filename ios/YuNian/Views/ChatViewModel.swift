@@ -792,6 +792,34 @@ final class ChatViewModel: ObservableObject {
         } else {
             phase = .streaming
         }
+        syncLiveActivity()
+    }
+
+    /// 把当前生成状态同步到灵动岛 / 锁屏（第 258 轮）。
+    ///
+    /// ## 为什么放在 `updatePhase`
+    /// 它是**所有** phase 变化的汇聚点（开始 / 流式 / 停止 / 结束都经过它）。
+    /// 在别处再记一份"是否在生成"，两份状态迟早漂移 ——
+    /// 这正是这个仓库历史上反复出现的"同一契约两处各自维护"。
+    ///
+    /// ## 为什么用角色名而不是 ID
+    /// 灵动岛上显示 ID 没有意义；角色名在 `companion` 里，这里是已加载的。
+    private func syncLiveActivity() {
+        switch phase {
+        case .typing:
+            // `.typing` 既可能是"刚开始"，也可能是"还在等第一个 token"。
+            // `start` 内部会判断是否已有活动，重复调用是安全的。
+            ChatLiveActivity.shared.start(companionName: companion?.name ?? "对方")
+            ChatLiveActivity.shared.update(phase: .typing, characters: 0)
+        case .streaming:
+            ChatLiveActivity.shared.update(
+                phase: .streaming,
+                characters: streamingText.count
+            )
+        case .idle, .stopping, .booting:
+            // `stopping` 也收掉：用户主动停止后不该继续显示"正在回复"。
+            ChatLiveActivity.shared.end()
+        }
     }
 
     private func markRead() {

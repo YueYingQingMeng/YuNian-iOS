@@ -33,6 +33,13 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 BUSINESS_DIRS = [
     REPO_ROOT / "ios/YuNian",
     REPO_ROOT / "ios/YuNianTests",
+    # ⚠️ 第 258 轮：Live Activity 的源码根。
+    # 它有自己的 target，但 `ChatGenerationAttributes.swift` **同时编进 App**
+    # （`ActivityAttributes` 是 App 与 extension 之间的共享契约 —— App 要拿它
+    # 调 `Activity.request`，extension 要拿它渲染）。
+    # 不把这里加进来，`ChatLiveActivity.swift` 引用它就会被判成
+    # 「引用了不存在的自有类型」——而它其实是本仓库自己声明的。
+    REPO_ROOT / "ios/YuNianLiveActivity",
 ]
 GENERATED = REPO_ROOT / "ios/Generated/LianyuAgent.swift"
 
@@ -55,6 +62,16 @@ EXTERNAL_ALLOWLIST = {
     # EmptyView 是 YuNianTopBar 的默认 actions 占位。
     # ⚠️ 同轮：Rectangle —— HomeScreen.kt:164-169 的 1dp 分割线要用。
     "LinearGradient", "Gradient", "EmptyView", "Rectangle",
+    # ActivityKit（灵动岛 / 锁屏 Live Activity）
+    # ⚠️ 第 258 轮：系统框架，本仓之外声明。
+    # `ChatGenerationAttributes` 是**本仓库自己的类型**（在
+    # `ios/YuNianLiveActivity/`），已通过把它加进 BUSINESS_DIRS 让检查器认识，
+    # **不要**误加到这里 —— 那会掩盖真正的拼写错误。
+    "ActivityKit", "Activity", "ActivityAuthorizationInfo",
+    "ActivityConfiguration", "ActivityViewContext",
+    "DynamicIsland", "DynamicIslandExpandedRegion", "DynamicIslandExpandedRegionPosition",
+    "WidgetBundle", "WidgetConfiguration", "Widget", "WidgetKit",
+    "ControlWidget",
     # PhotosUI（相册多选）
     # ⚠️ 第 115 轮：PHPicker* 加入白名单。
     # 表情导入需要相册选择器，对应 Android 的 SAF/相册入口

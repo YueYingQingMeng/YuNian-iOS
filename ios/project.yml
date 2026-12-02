@@ -86,6 +86,13 @@ targets:
       # UniFFI 生成的 Swift API（由 build_agent_ios.sh / CI 产出，不入库）
       - path: Generated
         optional: true
+      # ⚠️ 第 258 轮：Live Activity 的**属性定义**必须同时编进 App 与 extension。
+      # `ActivityAttributes` 是 App 与 extension 之间的共享类型契约 ——
+      # App 要用它调 `Activity.request`，extension 要用它渲染。
+      # 只放 extension 里，App 侧会报 `cannot find type 'ChatGenerationAttributes' in scope`。
+      # 注意**只共享这一个文件**：视图与 Bundle 入口仍只在 extension 里，
+      # 编进 App 会白占体积，且 `@main` 会冲突。
+      - path: YuNianLiveActivity/ChatGenerationAttributes.swift
 
     dependencies:
       - package: GRDB
@@ -94,6 +101,9 @@ targets:
       - framework: Frameworks/lianyu_agent.xcframework
         embed: false
         optional: true
+      # 灵动岛 / 锁屏 Live Activity（第 258 轮）
+      - target: YuNianLiveActivity
+        embed: true
 
     settings:
       base:
@@ -132,6 +142,60 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.bb0813.yunian.tests
         GENERATE_INFOPLIST_FILE: YES
+
+  # ── 灵动岛 / 锁屏 Live Activity（第 258 轮）───────────────────────
+  #
+  # ## 为什么现在才做
+  # 此前用 xtool/SwiftPM 构建，**建不了 Extension target**，所以
+  # BACKLOG C1 一直标着「做不到」。迁移到 Xcode + XcodeGen 后没有这个限制了。
+  #
+  # ## 为什么 Live Activity 不需要 App Group
+  # 数据由 **App 进程**产生（生成回复时），也由 App 调用 `Activity.update` 更新。
+  # 灵动岛/锁屏由**系统**渲染，只接收 App 推过去的 `ContentState` ——
+  # 不读 App 的数据库，也就不需要共享容器。
+  # 这是它能在**免费签名**下跑起来、而桌面小组件不行的根本区别
+  # （小组件要读未读数/最近消息，必须 App Group）。
+  #
+  # ## 必需配置
+  # - 宿主 Info.plist 的 `NSSupportsLiveActivities = YES`
+  # - extension 的 `NSExtensionPointIdentifier = com.apple.widgetkit-extension`
+  # - 用 `WidgetBundle` 做入口（直接给 Widget 标 @main 会让它**静默不显示**）
+  YuNianLiveActivity:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: YuNianLiveActivity
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.bb0813.yunian.liveactivity
+        INFOPLIST_FILE: YuNianLiveActivity/Info.plist
+        SKIP_INSTALL: YES
+        # ⚠️ WidgetKit extension 必须有自己的图标资源。
+        # 没有的话系统安装时会报
+        #   `No icon found for bundle com.bb0813.yunian.liveactivity`
+        # 并**静默杀掉 extension 进程**（SIGKILL）—— 表现为"活动创建了但锁屏不显示"，
+        # 而 App 侧 `Activity.request` 依然成功、日志也没有错误。
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        # ⚠️ 第 258 轮：Debug 下必须关掉「debug dylib 分离」。
+        #
+        # Xcode 16+ 默认把 Debug 产物拆成 `<可执行> + <可执行>.debug.dylib`，
+        # 由主二进制里的 `__debug_blank_executor_main` 转发入口。
+        # 这对 **app extension 不成立** —— extension 进程被 chronod 拉起时
+        # 找不到 `main`，直接 SIGKILL，日志里只有：
+        #   `launch failed` / `terminate_with_reason() failed`
+        # 而 App 侧 `Activity.request` 依然成功、不报任何错。
+        # 症状极具迷惑性：活动建了、日志说成功了，锁屏就是不显示。
+        #
+        # 判断依据：`nm <appex 二进制>` 里出现
+        #   `_abort_swift_entry_main_entry_point_not_found___debug_dylib`
+        ENABLE_DEBUG_DYLIB: NO
+        # WidgetKit extension 的标准要求
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+          - "@executable_path/../../Frameworks"
+        TARGETED_DEVICE_FAMILY: "1,2"
 
 # ── 测试策略 ────────────────────────────────────────────────────
 # 当前只有一组测试，但它是跨端一致性里风险最高的那个组件：
