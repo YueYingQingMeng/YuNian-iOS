@@ -79,6 +79,7 @@ impl AgentGlobalConfig {
 }
 
 /// API 配置行（api_configs 表）
+#[derive(Clone)]
 struct ApiConfigRow {
     provider: String,
     api_key: String,
@@ -572,21 +573,30 @@ impl NativeGateway {
             "messages": effective_msgs,
             "stream": stream,
         });
-        // OpenAI/Azure 等规范实现只在显式要求时才在流末尾发 usage 帧；
+        // 规范 OpenAI 实现只在显式要求时才在流末尾发 usage 帧；
         // 不带此选项时 token_usage 恒为 0 行。
-        if stream {
+        //
+        // ⚠️ 只对确认支持该字段的 provider 下发：部分严格校验的
+        // OpenAI 兼容网关会因未知字段直接回 400，而 4xx 在重试策略里
+        // 是 fatal（不重试、不换 key）—— 为拿用量把整条聊天打挂不值得。
+        // 其余渠道若默认回传 usage，上层照样能收到。
+        if stream && cfg.provider.eq_ignore_ascii_case("OPENAI") {
             body["stream_options"] = json!({"include_usage": true});
         }
         let safe_temp = cfg.temperature.clamp(0.1, 1.5);
         body["temperature"] = json!(safe_temp);
-        let max_tokens = cfg.max_tokens.unwrap_or(800);
-        if max_tokens > 0 {
-            let param = if self.uses_max_completion_tokens(cfg) {
-                "max_completion_tokens"
-            } else {
-                "max_tokens"
-            };
-            body[param] = json!(max_tokens);
+        // ⚠️ 未填写时**不下发** max_tokens（界面写的是「不限」）。
+        // 旧实现 `unwrap_or(800)` 会静默把回复截断在 800 token，
+        // 与界面提示相反 —— 且截断只在长回复时才暴露，很难归因。
+        if let Some(max_tokens) = cfg.max_tokens {
+            if max_tokens > 0 {
+                let param = if self.uses_max_completion_tokens(cfg) {
+                    "max_completion_tokens"
+                } else {
+                    "max_tokens"
+                };
+                body[param] = json!(max_tokens);
+            }
         }
         // 工具
         if let Some(tools_arr) = tools.as_array() {
@@ -2611,6 +2621,17 @@ mod tests {
             streaming["stream_options"]["include_usage"], true,
             "流式 body 缺少 stream_options.include_usage: {streaming}"
         );
+        // Issue #1：未填写最大长度时**不得**偷偷下发 800（界面写的是「不限」）。
+        assert!(
+            streaming.get("max_tokens").is_none(),
+            "max_tokens=None 时不应下发: {streaming}"
+        );
+
+        // 显式填写时按填写的值下发。
+        let mut with_limit = row.clone();
+        with_limit.max_tokens = Some(4096);
+        let limited = gw.build_openai_body(&with_limit, args, &json!([]), "auto", &request, true);
+        assert_eq!(limited["max_tokens"], 4096, "{limited}");
 
         let non_streaming = gw.build_openai_body(&row, args, &json!([]), "auto", &request, false);
         assert_eq!(non_streaming["stream"], false, "{non_streaming}");

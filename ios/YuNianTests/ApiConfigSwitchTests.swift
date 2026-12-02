@@ -134,4 +134,35 @@ final class ApiConfigSwitchTests: XCTestCase {
     func testDeleteUnknownIdReturnsFalse() throws {
         XCTAssertFalse(try repo.delete(id: 4242))
     }
+
+    // MARK: - 生成参数回读（编辑页回填）
+
+    /// `generationParams(id:)` 是编辑页回填 temperature / maxTokens 的唯一入口。
+    ///
+    /// 锁三件事：
+    /// 1. 建行时写进去的值能按 id 原样读回；
+    /// 2. 同一 provider 再 upsert 时，`maxTokens: nil` 要真的写成 NULL
+    ///    （用户清空「最大回复长度」后不能沿用到旧值）；
+    /// 3. 不存在的 id 返回 nil，而不是给默认值。
+    func testGenerationParamsRoundTripsAndClearsMaxTokens() throws {
+        let id = try repo.upsertActiveConfig(provider: "OPENAI", model: "gpt-4o",
+                                             baseUrl: "https://api.openai.com/v1",
+                                             temperature: 0.35, maxTokens: 1536)
+        let initial = try XCTUnwrap(repo.generationParams(id: id))
+        XCTAssertEqual(initial.temperature, 0.35, accuracy: 0.0001)
+        XCTAssertEqual(initial.maxTokens, 1536)
+
+        // 同一 provider 再保存：maxTokens 传 nil（清空），温度改 0.9。
+        let sameId = try repo.upsertActiveConfig(provider: "OPENAI", model: "gpt-4o",
+                                                 baseUrl: "https://api.openai.com/v1",
+                                                 temperature: 0.9, maxTokens: nil)
+        XCTAssertEqual(sameId, id, "upsert 同一 provider 应更新原行，而不是新建")
+
+        let updated = try XCTUnwrap(repo.generationParams(id: id))
+        XCTAssertEqual(updated.temperature, 0.9, accuracy: 0.0001)
+        XCTAssertNil(updated.maxTokens, "maxTokens 传 nil 必须写回 NULL")
+
+        XCTAssertNil(try repo.generationParams(id: id + 999),
+                     "不存在的 id 应返回 nil")
+    }
 }

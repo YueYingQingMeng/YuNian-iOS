@@ -430,6 +430,15 @@ struct ChannelConfigView: View {
             applyPreset(provider)
         }
         if baseUrl.isEmpty { applyPreset(provider) }
+        // ⚠️ Issue #1：temperature / maxTokensText 此前**从未回填** ——
+        // 用户只改一个字段保存，温度就被重置成 0.7、最大长度被清空。
+        let paramsId = config?.id
+            ?? (try? environment.apiConfigs?.activeConfig())?.id
+        if let paramsId,
+           let params = try? environment.apiConfigs?.generationParams(id: paramsId) {
+            temperature = params.temperature
+            maxTokensText = params.maxTokens.map(String.init) ?? ""
+        }
     }
 
     private func applyPreset(_ provider: String) {
@@ -447,11 +456,18 @@ struct ChannelConfigView: View {
 
         do {
             // ① 建/更新启用行 + 写钥匙串（内部走 ensureActiveApiConfig）
-            try environment.setAPIKey(
-                key,
-                provider: provider,
-                model: modelName.isEmpty ? nil : modelName
-            )
+            //
+            // ⚠️ Issue #1：编辑已有渠道时，Key 输入框**从不回显**已保存的密钥。
+            // 旧实现无条件 `setAPIKey(空串)` → 直接把已保存的密钥删了，
+            // 用户只是改个「最大回复长度」也得重新贴一遍 Key。
+            // 现在：留空 = 保持原密钥；只有真的输入了新 Key（或新建渠道）才写。
+            if !key.isEmpty || config == nil {
+                try environment.setAPIKey(
+                    key,
+                    provider: provider,
+                    model: modelName.isEmpty ? nil : modelName
+                )
+            }
 
             // ② 其余字段统一用 upsertActiveConfig 落库。
             //    必须晚于①：ensureActiveApiConfig 会用预设 baseUrl 覆盖，

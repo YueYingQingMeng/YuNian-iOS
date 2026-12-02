@@ -121,7 +121,7 @@ pub struct AgentTurnResult {
     pub events: Vec<AgentEvent>,
     pub final_text: String,
     pub rounds_used: u32,
-    /// completed / max_rounds / confirm_pending / state_stop / error
+    /// completed / max_rounds / max_tokens / max_text / confirm_pending / state_stop / error
     pub finished_reason: String,
     pub error: Option<String>,
 }
@@ -1639,8 +1639,11 @@ impl AgentRuntime {
                     error: Some(format!("单回合气泡文本超过 {MAX_BUBBLE_CHARS_PER_TURN} 字符上限")),
                 };
             }
+            // ⚠️ `finish_reason="length"` 是**输出 token 达到上限**，
+            // 与「Agent 达到最大执行轮数」是两件事。旧实现把前者也标成
+            // max_rounds，收据里完全看不出是哪个上限，用户只能猜。
             let finish = if finish_reason == "length" {
-                "max_rounds".to_string()
+                "max_tokens".to_string()
             } else {
                 "completed".to_string()
             };
@@ -3077,7 +3080,8 @@ mod tests {
         runner.set_mock_transport(vec![]);
     }
 
-    /// 修1：length 截断仍按 max_rounds（不误判为 error），正常文本不受影响
+    /// length 截断要单独标记为 max_tokens（不得混同为 max_rounds，
+    /// 也不得误判为 error）；正常文本不受影响
     #[test]
     fn text_branch_keeps_length_and_normal_text_semantics() {
         let (runner, _gw, _t) = mock_gateway(vec![]);
@@ -3096,8 +3100,10 @@ mod tests {
             companion_name_map_json: None,
         };
         let result = runner.run_turn(req, Some(1), Arc::new(NoopHost));
-        assert_eq!(result.finished_reason, "max_rounds");
+        // 截断原因必须可区分：输出 token 上限 ≠ Agent 轮数上限
+        assert_eq!(result.finished_reason, "max_tokens");
         assert_eq!(result.final_text, "截断内容");
+        assert!(result.error.is_none(), "截断有正文时不算 error");
         runner.set_mock_transport(vec![]);
     }
 

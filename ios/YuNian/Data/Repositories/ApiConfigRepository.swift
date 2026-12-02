@@ -370,6 +370,21 @@ final class ApiConfigRepository {
         }
     }
 
+    /// 读取某条配置的生成参数（编辑页回填用）。
+    ///
+    /// `ApiConfig` 只带列表展示需要的字段，temperature / maxTokens 不在其中。
+    /// 旧编辑器因此**从不回填**这两项 —— 用户改个名字保存，
+    /// 温度会被重置成 0.7、最大长度被清空（Issue #1 的第二部分）。
+    func generationParams(id: Int64) throws -> (temperature: Double, maxTokens: Int?)? {
+        try database.pool.read { db in
+            guard let row = try Row.fetchOne(db, sql: """
+                SELECT temperature, maxTokens FROM api_configs WHERE id = ?
+                """, arguments: [id]) else { return nil }
+            return (row["temperature"] as Double? ?? 0.7,
+                    row["maxTokens"] as Int?)
+        }
+    }
+
     // MARK: - 服务商预设（读库）
 
     /// 库里**可见**的服务商预设，按 `sortOrder` 升序。
