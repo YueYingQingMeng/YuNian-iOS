@@ -70,14 +70,20 @@ enum ImageGenPreferences {
     ///   - effectiveModel: `resolve(.image).model`（线路覆盖优先，其次渠道行）
     ///   - sizeRaw / countRaw: `image_gen.size` / `image_gen.count` 原值
     ///   - base: 触发策略（概率 / 冷却 / 关键词 / 模板），由 `ImageGenStore` 提供
+    /// - Parameter requireEnabled: `false` 用于**手动「画一张」** ——
+    ///   用户已经点名要图，不应再被「自动生图」开关挡住；
+    ///   自动触发（回合末按关键词/概率）仍必须要求开关为真。
     static func makeGlobal(
         enabledRaw: String?,
         effectiveModel: String?,
         sizeRaw: String?,
         countRaw: String?,
-        base: ImageGenTrigger.GlobalConfig = .init()
+        base: ImageGenTrigger.GlobalConfig = .init(),
+        requireEnabled: Bool = true
     ) -> ImageGenTrigger.GlobalConfig? {
-        guard isEnabled(enabledRaw) else { return nil }
+        if requireEnabled {
+            guard isEnabled(enabledRaw) else { return nil }
+        }
 
         let model = effectiveModel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         // 空模型名没有合理降级：`resolveEffective.ready` 会恒 false，

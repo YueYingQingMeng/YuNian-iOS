@@ -627,7 +627,16 @@ final class ChatViewModel: ObservableObject {
         phase = .typing
         let text = lastUser.text
         let attachment: MessageAttachment? = nil
-        pendingRetrySnapshot = FailedTurn(text: text, attachment: attachment)
+        // ⚠️ 必须带上「这条用户消息已经存在」的种子：
+        // 本次 send 传的是 insert/append=false，会话里的两个"本次是否写入"
+        // 标志都会是 false；快照若也用默认值，重新生成失败后点重试
+        // 会**再插一条用户消息、再冒一个气泡**（复审发现 1）。
+        pendingRetrySnapshot = FailedTurn(
+            text: text,
+            attachment: attachment,
+            userMessagePersisted: lastUser.storedId != nil,
+            userMessageAppended: true
+        )
 
         sendTask = Task { [weak self] in
             guard let self else { return }

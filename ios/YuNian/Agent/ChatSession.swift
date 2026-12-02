@@ -382,9 +382,10 @@ final class ChatSession: ObservableObject {
         let savedAttachment = (insertUserMessage || appendUserMessage)
             ? attachment.flatMap { saveAttachment($0) } : nil
         let attachmentFileName = savedAttachment?.fileName
+        var persistedUserMessageId: Int64?
         if insertUserMessage, let repo = messageRepository(for: environment) {
             do {
-                _ = try repo.insert(
+                let storedId = try repo.insert(
                     conversationId: conversationId,
                     conversationType: .chat,
                     isFromUser: true,
@@ -398,6 +399,7 @@ final class ChatSession: ObservableObject {
                     searchContent: trimmed,
                     attachmentFileName: attachmentFileName
                 )
+                persistedUserMessageId = storedId
                 didPersistUserMessageForLastSend = true
             } catch {
                 log.error("用户消息落库失败：\(error.localizedDescription, privacy: .public)")
@@ -422,6 +424,11 @@ final class ChatSession: ObservableObject {
                 videoDuration: attachment?.kind == .video
                     ? Self.mediaDuration(from: savedAttachment?.url) : nil
             ))
+            // ⚠️ 回填库行 id：没有 storedId 的刚发消息**删不掉**
+            // （删除入口要求 storedId != nil），重新生成也找不到它。
+            if let persistedUserMessageId {
+                messages[messages.count - 1].storedId = persistedUserMessageId
+            }
             didAppendUserMessageForLastSend = true
         }
         // ⚠️ 缓冲与回合标志的复位已移进 `performTurn` ——
@@ -849,9 +856,14 @@ final class ChatSession: ObservableObject {
     ///
     /// ⚠️ 未做：per-companion override（Kotlin 的
     /// `ChatDetailSettingsStore` 那套）。iOS 恒传空 override。
-    private func makeImageCoordinator(environment: AppEnvironment) -> ImageGenCoordinator? {
+    private func makeImageCoordinator(
+        environment: AppEnvironment,
+        requireEnabled: Bool = true
+    ) -> ImageGenCoordinator? {
         // ⚠️ 第 161 轮：`var` 而非 `let` —— saveLastGenAt 闭包要改它。
-        guard let loaded = ImageGenStore.load() else { return nil }   // 未配置 → 不触发
+        // 未配置 → 不触发。手动路径传 `requireEnabled: false`：
+        // 用户点名要图时，不应被「自动生图」开关挡住（开关只管家自动触发）。
+        guard let loaded = ImageGenStore.load(requireEnabled: requireEnabled) else { return nil }
 
         // ⚠️ 第 203 轮（P0 ②）：改用**「生图」线路**指向的渠道，而不是
         // 「当前启用渠道」。理由很直接：当前启用渠道是**对话**用的那家，
@@ -889,7 +901,14 @@ final class ChatSession: ObservableObject {
         //  requires explicit use of 'self'"。
         coordinator.onMessage = { [weak self] (text: String, isError: Bool) in
             self?.messages.append(Message(role: .assistant, text: text, isSticker: false))
-            if isError { self?.lastError = text }
+            // ⚠️ 生图失败**不是回合失败**：不能写 `lastError`。
+            // 写它会触发 ChatViewModel 的失败订阅，把上一轮的 pendingRetrySnapshot
+            // 变成"可重试项" —— 聊天明明成功了，界面却弹出「发送失败 + 重试」，
+            // 点重试还会再生成一条助手回复（复审发现 2）。
+            // 错误文本已经作为一条助手消息显示在对话里，日志留痕即可。
+            if isError {
+                self?.log.error("生图失败：\(text, privacy: .public)")
+            }
         }
         coordinator.onImages = { [weak self] (datas: [Data], prompt: String) in
             // 一条图片消息一张图（Kotlin ImageGenTrigger.kt:367-384）。
@@ -906,14 +925,19 @@ final class ChatSession: ObservableObject {
             // ⚠️ 落库失败**不阻断**渲染：图已经在屏幕上了，
             // 重启后少这一条比"这条消息挡住下一张"好。
             for data in datas {
-                self?.messages.append(
+                guard let self else { return }
+                self.messages.append(
                     Message(role: .assistant, text: "[图片]", isSticker: false,
                             imageData: data, imagePrompt: prompt))
+                let index = self.messages.count - 1
             // 需要 repo 才能落库；拿不到就只在内存里显示
             //（拿不到 database 的情况极少，且上面已 guard 过一次）。
-            if let repo = self?.messageRepository(for: environment) {
-                self?.persistImage(data: data, prompt: prompt, repo: repo)
-            }
+                if let repo = self.messageRepository(for: environment),
+                   let storedId = self.persistImage(data: data, prompt: prompt, repo: repo) {
+                    // ⚠️ 必须回填：否则这条图片消息不能删、不能重新生成，
+                    // 且 `loadHistory` 的去重键对不上会产生重复图片气泡。
+                    self.messages[index].storedId = storedId
+                }
             }
         }
 
@@ -941,7 +965,9 @@ final class ChatSession: ObservableObject {
     ///
     /// - Returns: 失败时给界面看的一句话；成功返回 nil（成功由消息流表达）。
     func requestImage(prompt: String, in environment: AppEnvironment) async -> String? {
-        guard var coordinator = makeImageCoordinator(environment: environment) else {
+        guard var coordinator = makeImageCoordinator(
+            environment: environment, requireEnabled: false
+        ) else {
             return "还没配置生图：先到「我 → AI 能力 → 用途线路」，给生图线路指定渠道与模型"
         }
         let outcome = await coordinator.runManual(prompt: prompt, companionId: companionId ?? 0)
@@ -1061,6 +1087,7 @@ final class ChatSession: ObservableObject {
                 Message(role: .assistant, text: "[\(resolvedId)]", isSticker: true,
                         stickerFileName: fileName.isEmpty ? nil : fileName,
                         stickerImageData: imageData))
+            let stickerMessageIndex = messages.count - 1
             // ⚠️ 第 204 轮：**必须落库**。
             //
             // 在此之前只 append 到内存数组 —— 于是"重启后表情整条消失"，
@@ -1070,8 +1097,12 @@ final class ChatSession: ObservableObject {
             // Android 侧一直是这样做的：`AiResponseFinalizer.flushPendingSticker`
             // 把表情当**普通 ChatMessage** 落库（`content = "[$stickerId]"`、
             // `isFromUser = false`），靠全仓统一的正文约定在渲染层还原。
-            persistProtocolMessage(text: "[\(resolvedId)]", isFromUser: false,
-                                   environment: environment)
+            if let storedId = persistProtocolMessage(
+                text: "[\(resolvedId)]", isFromUser: false,
+                environment: environment
+            ) {
+                messages[stickerMessageIndex].storedId = storedId
+            }
             log.info("表情已落地：entry_id=\(resolvedId, privacy: .public) file=\(fileName, privacy: .public) bytes=\(imageData?.count ?? -1, privacy: .public)")
         }
     }
@@ -1197,7 +1228,11 @@ final class ChatSession: ObservableObject {
 
         messages.append(Message(role: .user, text: "[\(entryId)]", isSticker: true))
         // 用户发的表情同样要落库（第 204 轮）—— 否则重启后自己发的那张也消失。
-        persistProtocolMessage(text: "[\(entryId)]", isFromUser: true, environment: environment)
+        if let storedId = persistProtocolMessage(
+            text: "[\(entryId)]", isFromUser: true, environment: environment
+        ) {
+            messages[messages.count - 1].storedId = storedId
+        }
         lastError = nil
     }
 
@@ -1212,11 +1247,12 @@ final class ChatSession: ObservableObject {
     /// `[12]` 进 FTS 索引只会变成搜索噪声（用户搜不到任何有意义的东西），
     /// Android 的贴纸消息同样没有可搜内容。这与"用户文本消息
     /// searchContent = 正文"的参数不同，是**有意**的。
+    @discardableResult
     private func persistProtocolMessage(text: String, isFromUser: Bool,
-                                        environment: AppEnvironment) {
-        guard let repo = messageRepository(for: environment) else { return }
+                                        environment: AppEnvironment) -> Int64? {
+        guard let repo = messageRepository(for: environment) else { return nil }
         do {
-            _ = try repo.insert(
+            let storedId = try repo.insert(
                 conversationId: companionId ?? 0,
                 conversationType: .chat,
                 isFromUser: isFromUser,
@@ -1225,10 +1261,12 @@ final class ChatSession: ObservableObject {
                 content: text,
                 searchContent: ""
             )
+            return storedId
         } catch {
             // 落库失败不阻断渲染：表情已经在屏幕上了，
             // 重启后少这一条比"这条挡住下一个表情"好（与图片落库同一条取舍）。
             log.error("表情落库失败：\(error.localizedDescription, privacy: .public)")
+            return nil
         }
     }
 
@@ -1459,9 +1497,18 @@ final class ChatSession: ObservableObject {
             conversationId: companionId ?? 0, type: .chat, limit: limit) else { return }
         guard !rows.isEmpty else { return }
 
-        var seen = Set<String>()
+        // ⚠️ 去重必须优先按**库行 id**。
+        // 旧实现按内容哈希，而图片消息的内存键是 `imageData.count`、
+        // 库行键写死 -1 —— 两者永远不同，于是每次 `loadHistory`
+        // 都会把最近 100 条里的图片重新插到数组头部（重复气泡 + 重复送模型）。
+        var seenStoredIds = Set<Int64>()
+        var seenUnstored = Set<String>()
         for m in messages {
-            seen.insert("\(m.role.rawValue)|\(m.text)|\(m.isSticker)|\(m.imageData?.count ?? -1)")
+            if let sid = m.storedId {
+                seenStoredIds.insert(sid)
+            } else {
+                seenUnstored.insert("\(m.role.rawValue)|\(m.text)|\(m.isSticker)|\(m.imageData?.count ?? -1)")
+            }
         }
 
         // ⚠️ 第 202 轮：先把 REASONING 行按 turnId 收起来。
@@ -1507,9 +1554,10 @@ final class ChatSession: ObservableObject {
             // ⚠️ 第 204 轮：键里的 `isSticker` 必须**按正文约定算**，不能写死 false。
             // 内存里的表情消息 `isSticker == true`，而库行反推出来的也是 true ——
             // 写死 false 会让同一条消息在两边的键不同，重载时就**重复插入一条**。
+            if seenStoredIds.contains(r.messageId) { continue }
             let key = "\(r.isFromUser ? "user" : "assistant")|\(r.content)"
                 + "|\(Self.stickerId(fromContent: r.content) != nil)|-1"
-            if seen.contains(key) { continue }
+            if seenUnstored.contains(key) { continue }
 
             // 数据库存的是毫秒时间戳；转成 Date 供聊天页插入时间分隔线。
             let stamp = Date(timeIntervalSince1970: TimeInterval(r.timestamp) / 1000)
@@ -1579,7 +1627,8 @@ final class ChatSession: ObservableObject {
     /// `content = "[图片]"`（系统保留标签）、`type = IMAGE`、
     /// `linkString = image.filePath`、`searchContent = prompt`。
     /// iOS 侧 type 用字符串 "image"（MessageType 序列名）。
-    private func persistImage(data: Data, prompt: String, repo: MessageRepository) {
+    @discardableResult
+    private func persistImage(data: Data, prompt: String, repo: MessageRepository) -> Int64? {
         do {
             let messageId = try repo.insert(
                 conversationId: companionId ?? 0,
@@ -1594,10 +1643,12 @@ final class ChatSession: ObservableObject {
             try data.write(to: url, options: .atomic)
             // 把路径回填进 linkString（Kotlin 的附件就是它，无独立附件表）。
             try repo.updateLinkString(messageId: messageId, linkString: url.path)
+            return messageId
         } catch {
             // 落盘/落库失败只进日志：图已在屏幕上显示，
             // 用户此刻的体验不受影响；重启后少这一条是可接受的损失。
             log.error("生图落库失败：\(error.localizedDescription, privacy: .public)")
+            return nil
         }
     }
 

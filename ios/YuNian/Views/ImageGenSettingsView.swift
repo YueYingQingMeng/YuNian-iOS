@@ -48,6 +48,10 @@ struct ImageGenSettingsView: View {
     @State private var count = 1
     @State private var loadError: String?
     @State private var savedToast: String?
+    /// 是否启用生图（自动触发）。手动「画一张」不受它限制。
+    @State private var enabled = false
+    /// 是否已完成一次成功加载 —— 未加载完就保存会把默认值写回去。
+    @State private var didLoad = false
 
     /// 由调用方传入：`ApiConfigRepository` 的 init 需要 database，
     /// 而这个页面是独立 sheet，拿不到上层注入的 environment。
@@ -86,6 +90,7 @@ struct ImageGenSettingsView: View {
                 channelSection(c)
                 modelSection(c)
                 sizeSection(c)
+                enableSection(c)
                 statusSection(c)
             }
             .scrollContentBackground(.hidden)
@@ -140,10 +145,11 @@ struct ImageGenSettingsView: View {
 
             ForEach(channels) { channel in
                 Button {
+                    // 只有**换了渠道**才清模型名；重复点当前渠道不该清掉。
+                    if boundConfigId != channel.id, modelName.isEmpty == false {
+                        modelName = ""
+                    }
                     boundConfigId = channel.id
-                    // 换渠道时把模型名清掉：上一家的模型名在这一家通常不存在，
-                    // 留着会让请求发一个无效 model（比空串更难排查）。
-                    if modelName.isEmpty == false { modelName = "" }
                 } label: {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
@@ -236,6 +242,20 @@ struct ImageGenSettingsView: View {
         }
     }
 
+    // MARK: - 开关
+
+    /// 「自动生图」总开关。
+    ///
+    /// ⚠️ 只控制**回合末自动触发**；手动「画一张」不受影响
+    /// （用户点名要图时再被开关挡住，是很莫名其妙的失败）。
+    private func enableSection(_ c: YNTheme.Palette) -> some View {
+        Section {
+            Toggle("自动生图", isOn: $enabled)
+        } footer: {
+            Text("关掉后，回合结束时不会再自动配图；手动「画一张」不受这个开关影响。")
+        }
+    }
+
     // MARK: - 状态
 
     private func statusSection(_ c: YNTheme.Palette) -> some View {
@@ -313,12 +333,22 @@ struct ImageGenSettingsView: View {
                let n = Int(cRaw), n > 0 {
                 count = ImageGenPreferences.normalizeCount(cRaw)
             }
+            enabled = ImageGenPreferences.isEnabled(
+                (try? repo.metaValue(forKey: ImageGenPreferences.Key.enabled)) ?? nil
+            )
+            didLoad = true
         } catch {
             loadError = "读取渠道失败：\(error.localizedDescription)"
         }
     }
 
     private func save() {
+        // ⚠️ 未成功加载就保存 = 用默认值抹掉已有配置
+        //（渠道解绑、模型清空、尺寸/张数回默认）。直接拦住。
+        guard didLoad, loadError == nil else {
+            loadError = loadError ?? "设置尚未加载完成，请稍后再试"
+            return
+        }
         guard let repo = environment.apiConfigs else {
             loadError = "数据库未就绪"
             return
@@ -342,7 +372,8 @@ struct ImageGenSettingsView: View {
 
             // 3. 开关 / 画幅：`ImageGenStore.load()` 从同名键读取。
             //    只有点了「完成」才写 `image_gen.enabled`，所以缺省仍是关闭。
-            try repo.setMetaValue("1", forKey: ImageGenPreferences.Key.enabled)
+            try repo.setMetaValue(enabled ? "1" : "0",
+                                  forKey: ImageGenPreferences.Key.enabled)
             try repo.setMetaValue(ImageGenPreferences.normalizeSize(size),
                                   forKey: ImageGenPreferences.Key.size)
             try repo.setMetaValue(String(ImageGenPreferences.normalizeCount(String(count))),

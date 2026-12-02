@@ -67,7 +67,7 @@ struct ImageGenStore {
     /// `@MainActor`：`AppEnvironment.shared` 是主线程隔离的；
     /// 现有唯一调用方 `ChatSession.makeImageCoordinator` 本来就在主线程。
     @MainActor
-    static func load() -> Prefs? {
+    static func load(requireEnabled: Bool = true) -> Prefs? {
         guard let repo = AppEnvironment.shared.apiConfigs,
               // 线路解析同时给出「发给哪家」与「用什么模型」。
               // 解析不出渠道（没启用的渠道、也没显式绑定）→ 生图无法发请求。
@@ -83,7 +83,8 @@ struct ImageGenStore {
             effectiveModel: route.model,
             sizeRaw: sizeRaw,
             countRaw: countRaw,
-            base: policyConfig()
+            base: policyConfig(),
+            requireEnabled: requireEnabled
         ) else { return nil }
 
         var prefs = Prefs()

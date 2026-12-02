@@ -161,7 +161,14 @@ private struct PurposeRouteDetailView: View {
                     subtitle: activeSubtitle,
                     selected: resolved?.isBound != true,
                     colors: c
-                ) { apply(nil) }
+                ) {
+                    // 已经是「跟随」时再点一次不该 unbind ——
+                    // `unbind` 会顺手删掉 `<purpose>.model`，
+                    // 而生图设置页把模型也存在这个键上，
+                    // 重复点击会把刚配好的生图模型清空。
+                    guard resolved?.isBound == true else { return }
+                    apply(nil)
+                }
 
                 ForEach(configs, id: \.id) { config in
                     choice(

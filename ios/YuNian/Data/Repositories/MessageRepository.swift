@@ -260,15 +260,15 @@ final class MessageRepository {
         try database.pool.write { db in
             try db.execute(sql: """
             DELETE FROM message_search_index WHERE rowid IN (
-              SELECT id FROM messages WHERE turnId = ? AND type = ?
+              SELECT id FROM messages WHERE turnId = ? AND UPPER(type) = ?
             )
             """, arguments: [turnId, type])
             try db.execute(sql: """
             DELETE FROM message_bodies WHERE messageId IN (
-              SELECT id FROM messages WHERE turnId = ? AND type = ?
+              SELECT id FROM messages WHERE turnId = ? AND UPPER(type) = ?
             )
             """, arguments: [turnId, type])
-            try db.execute(sql: "DELETE FROM messages WHERE turnId = ? AND type = ?",
+            try db.execute(sql: "DELETE FROM messages WHERE turnId = ? AND UPPER(type) = ?",
                            arguments: [turnId, type])
         }
     }
