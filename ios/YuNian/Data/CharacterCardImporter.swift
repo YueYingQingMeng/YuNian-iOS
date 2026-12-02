@@ -129,6 +129,17 @@ struct CharacterCardImporter {
         return WorldbookPlan(name: name, existing: books.findByName(name))
     }
 
+    /// 同 `worldbookPlan`，但查重读失败会抛出（导入前的界面必须用这个）。
+    ///
+    /// 读失败若被当成"没有同名"，会 fail-open 直接覆盖已有角色卡世界书。
+    static func worldbookPlanChecked(for preview: Preview,
+                                     database: YuNianDatabase) throws -> WorldbookPlan {
+        let books = WorldbookRepository(database: database)
+        let names = try books.allNames()
+        let name = worldbookName(for: preview, existingNames: names)
+        return WorldbookPlan(name: name, existing: try books.lookupByName(name))
+    }
+
     // MARK: - 落库
 
     struct ImportResult: Equatable {

@@ -96,20 +96,35 @@ struct WorldbookRepository {
     /// 取消则数据库保持原样。这里故意复用 `save` 的 `LIMIT 1` 查询，
     /// 保证「弹窗里说会被覆盖的那一行」就是 `save` 真正会 UPDATE 的那一行。
     func findByName(_ name: String) -> Book? {
+        (try? lookupByName(name)) ?? nil
+    }
+
+    /// 同 `findByName`，但**读失败会抛出**。
+    ///
+    /// ⚠️ 导入前的查重必须用这个版本：`findByName` 把「读失败」与「没有同名」
+    /// 折叠成同一个 nil，查重一旦读失败就会 fail-open —— 不弹确认直接覆盖。
+    /// 界面上要区分这两种情况：读失败就中止导入，而不是当作"不存在"。
+    func lookupByName(_ name: String) throws -> Book? {
         let finalName = Self.resolvedName(name)
-        return (try? database.pool.read { db in
+        return try database.pool.read { db in
             try Row.fetchOne(db, sql: """
                 SELECT id, name, json, enabled, companionId, updatedAt
-                FROM worldbooks WHERE name = ? LIMIT 1
+                FROM worldbooks WHERE name = ? ORDER BY id LIMIT 1
                 """, arguments: [finalName]).map(row(from:))
-        }) ?? nil
+        }
     }
 
     /// 库里所有世界书名（导入时生成唯一回落名用）。
     func existingNames() -> Set<String> {
-        (try? database.pool.read { db in
+        (try? allNames()) ?? []
+    }
+
+    /// 同 `existingNames`，但读失败会抛出（导入查重专用）。
+    func allNames() throws -> Set<String> {
+        let names = try database.pool.read { db in
             try String.fetchAll(db, sql: "SELECT name FROM worldbooks")
-        }).map(Set.init) ?? []
+        }
+        return Set(names)
     }
 
     // MARK: - 写
@@ -131,7 +146,7 @@ struct WorldbookRepository {
                 var targetId = replaceExistingID
                 if targetId == nil {
                     targetId = try Int64.fetchOne(
-                        db, sql: "SELECT id FROM worldbooks WHERE name = ? LIMIT 1",
+                        db, sql: "SELECT id FROM worldbooks WHERE name = ? ORDER BY id LIMIT 1",
                         arguments: [finalName])
                 }
                 if let id = targetId {

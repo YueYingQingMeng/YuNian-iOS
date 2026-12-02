@@ -727,13 +727,24 @@ struct WorldbookImportView: View {
             return
         }
         let repo = WorldbookRepository(database: database)
-        let finalName = WorldbookImportNaming.resolve(
-            typed: name,
-            suggested: WorldbookRuntimeSync.bookName(draft),
-            existing: repo.existingNames()
-        )
+        let finalName: String
+        let existing: WorldbookRepository.Book?
+        do {
+            // 用 throwing 版本：读失败必须中止导入。
+            // 若把读失败当成"没有同名"，会 fail-open 直接覆盖已有书。
+            let names = try repo.allNames()
+            finalName = WorldbookImportNaming.resolve(
+                typed: name,
+                suggested: WorldbookRuntimeSync.bookName(draft),
+                existing: names
+            )
+            existing = try repo.lookupByName(finalName)
+        } catch {
+            notice = "无法确认是否同名，本次未写入。请稍后重试"
+            return
+        }
         let finalCompanionId = scope == .companion ? companionId : nil
-        if let existing = repo.findByName(finalName) {
+        if let existing {
             pendingOverwrite = OverwriteRequest(
                 name: finalName,
                 json: draft,

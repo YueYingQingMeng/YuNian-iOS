@@ -266,7 +266,16 @@ struct CharacterCardImportView: View {
         // 只有真的会写世界书时才需要确认（没内嵌书 / 关了开关 / 没库）。
         var resolvedWorldbookName: String?
         if importWorld, preview.hasWorld, let database = environment.database {
-            let plan = CharacterCardImporter.worldbookPlan(for: preview, database: database)
+            let plan: CharacterCardImporter.WorldbookPlan
+            do {
+                // 读失败必须中止：否则会把"查不到"当成"没有同名"直接覆盖。
+                plan = try CharacterCardImporter.worldbookPlanChecked(
+                    for: preview, database: database
+                )
+            } catch {
+                notice = "无法确认是否同名，本次未导入。请稍后重试"
+                return
+            }
             if let existing = plan.existing {
                 pendingOverwrite = OverwriteRequest(
                     preview: preview,
