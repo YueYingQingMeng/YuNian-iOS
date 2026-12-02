@@ -165,6 +165,26 @@ private struct ChatViewContent: View {
                 .safeAreaPadding(.bottom)
         }
         .navigationBarTitleDisplayMode(.inline)
+        // 聊天内搜索（第 258 轮接线）。
+        //
+        // ⚠️ 这套逻辑此前**一直存在但没人用**：`ChatViewModel` 里的
+        // `searchText` / `isSearchFiltering` / `searchFilteredMessages` 是完整的，
+        // 但全仓库没有任何视图读它们 —— 用户点不到，等于没做。
+        // `find_dead_swift.py` 早就把它列进「完全未引用」，只是那个检查
+        // 是 report-only，没有关卡拦它。
+        //
+        // 为什么用系统 `.searchable` 而不是自绘搜索框（`DESIGN.md` §2.2 第 1 条）：
+        // 原生优先。系统搜索自带下拉手势、取消按钮、动态字体与无障碍，
+        // 且与列表页的搜索（`MainPages`）观感一致。
+        //
+        // `placement: .navigationBarDrawer(displayMode: .always)`：
+        // 聊天页最缺纵向空间，默认的 `.automatic` 会先把搜索框藏起来，
+        // 用户得下拉才看得见 —— 这里让它常驻在导航栏下方。
+        .searchable(
+            text: $model.searchText,
+            placement: .navigationBarDrawer(displayMode: .always),
+            prompt: "搜索聊天记录"
+        )
         // 进到聊天页就**收起底部标签栏**：已经在这一层了，
         // 底栏继续戳在那儿既是多余的视觉噪音，也白占一截纵向空间
         // （聊天页最缺的就是纵向空间）。
@@ -434,7 +454,14 @@ private struct ChatViewContent: View {
     ]
 
     private func messageScroll(colors c: YNTheme.Palette, viewportHeight: CGFloat) -> some View {
-        ScrollView {
+        // 搜索态换数据源（第 258 轮）。
+        //
+        // ⚠️ 只在这一处换，**不动 `model.displayMessages` 的语义** ——
+        // 那个属性被 19 处引用，含义是"完整展示列表"。搜索时用
+        // `searchFilteredMessages`（ViewModel 里已有的计算属性）。
+        let visibleMessages = model.searchFilteredMessages
+
+        return ScrollView {
             LazyVStack(spacing: 0) {
                 if model.displayPhase == .booting && model.displayMessages.isEmpty {
                     loadingRows(colors: c)
@@ -447,11 +474,17 @@ private struct ChatViewContent: View {
                     //（点了直接发出去，用户不用想第一句说什么）。
                     openingState(colors: c)
                         .padding(.top, max(viewportHeight * 0.18, 80))
+                } else if model.isSearchFiltering && visibleMessages.isEmpty {
+                    // 搜了但没有命中 —— 必须给**明确反馈**，否则用户会以为搜索没工作。
+                    // 用系统 `ContentUnavailableView.search`：与其它列表页同款，
+                    // 自带放大镜图标与"无结果"文案，且随动态字体缩放。
+                    ContentUnavailableView.search(text: model.searchText)
+                        .padding(.top, max(viewportHeight * 0.18, 80))
                 }
 
-                ForEach(Array(model.displayMessages.enumerated()), id: \.element.id) { index, message in
-                    let previous = index > 0 ? model.displayMessages[index - 1] : nil
-                    let next = index + 1 < model.displayMessages.count ? model.displayMessages[index + 1] : nil
+                ForEach(Array(visibleMessages.enumerated()), id: \.element.id) { index, message in
+                    let previous = index > 0 ? visibleMessages[index - 1] : nil
+                    let next = index + 1 < visibleMessages.count ? visibleMessages[index + 1] : nil
                     let divider = showsDivider(previous: previous, current: message)
 
                     if divider {
@@ -473,6 +506,12 @@ private struct ChatViewContent: View {
                     // 上面那段已经把思考过程显示了，所以这里直接跳过气泡。
                     // 第 247 轮：先算成局部量再传 —— 内联表达式会把
                     // SwiftUI 类型推断爆掉（"unable to type-check"）。
+                    //
+                    // ⚠️ 第 258 轮：这里必须用 **`displayMessages`（完整列表）**，
+                    // 不能用搜索过滤后的 `visibleMessages`。
+                    // 它决定「是不是最后一条助手消息」，而那个菜单里有「重新生成」——
+                    // 搜索态下若用过滤列表，会把一条**中间**的助手消息误判为最后一条，
+                    // 用户点「重新生成」就会重跑一条早已过时的回复。
                     let isLastAssistant = message.role != .user
                         && model.displayMessages.last(where: { $0.role != .user })?.id == message.id
                     if !(message.text.isEmpty && message.reasoning?.isEmpty == false) {

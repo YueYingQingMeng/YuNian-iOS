@@ -33,22 +33,26 @@
 | A17 | 朗读消息 | 长按助手消息 → 朗读 | ⚠️ 需 TTS 渠道 |
 | A18 | 删除单条消息 | 长按 → 删除 | ✅ |
 | A19 | 消息多选 / 批量删除 | 长按消息 → 多选 | ✅ 第 252 轮 |
-| A20 | 聊天内搜索 | — | ⚠️ **逻辑有、无入口**（见下方说明） |
+| A20 | 聊天内搜索 | 聊天页顶部搜索框输入关键词 | ✅ 第 258 轮接线 |
 
-> ### ⚠️ A20 聊天内搜索：为什么标「逻辑有、无入口」
+> ### ✅ A20 聊天内搜索（第 258 轮已接线）
 >
-> `Views/ChatViewModel.swift` 里已有完整实现：
-> `searchText`（@Published）、`isSearchFiltering`、`searchFilteredMessages`（内存过滤，
-> 注释写明"与系统搜索同口径"）。但**全仓库没有任何视图读取这三个成员** ——
-> `ChatView.swift` 里搜不到 `searchText` / `searchable` / `searchFilteredMessages`。
+> 这套逻辑在仓库里存在了很久，但**没有任何视图引用** —— `ChatViewModel` 的
+> `searchText` / `isSearchFiltering` / `searchFilteredMessages` 是完整的，
+> 用户却点不到。`find_dead_swift.py` 一直把它列在「完全未引用」里，
+> 但那是 report-only（退出码恒 0），没有关卡拦。
 >
-> 结论：功能写了、没接 UI，用户在聊天页找不到入口。
-> `find_dead_swift.py` 其实已经把它列进「完全未引用 43 处」，但那是 report-only（退出码恒 0），
-> 所以一直没被关卡拦下。
+> 现在 `ChatView` 用系统 `.searchable` 接上了：搜索框常驻导航栏下方，
+> 搜索态下消息列表换数据源为过滤结果，无命中时显示系统「无结果」视图。
 >
-> 修法很轻：在聊天页工具栏加一个放大镜 → `searchable(text: $model.searchText)`，
-> 搜索态下 `ForEach` 换数据源为 `model.searchFilteredMessages`。
-> 之所以还没直接做，是因为这属于 UI 改动，按约定要先过 `DESIGN.md` 与真机验证。
+> 实现时特意保留的两处细节：
+> - **「是不是最后一条助手消息」仍用完整列表判断**。那个菜单里有「重新生成」，
+>   若用过滤后的列表，会把一条**中间**的回复误判成最后一条。
+> - 过滤逻辑抽成 `nonisolated static func filter`，纯函数可单测
+>   （`ChatSearchTests` 10 项），不需要构造依赖 `AppEnvironment` 的整个 ViewModel。
+>
+> 模拟器实测：搜「天气」从 4 条过滤到 3 条（正确排除不含该词的那条）；
+> 搜不存在的词显示系统无结果视图。
 
 ---
 

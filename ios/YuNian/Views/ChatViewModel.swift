@@ -207,6 +207,11 @@ final class ChatViewModel: ObservableObject {
     /// 历史已经**一次性灌进内存**（`displayMessages`），在数组上过滤是零成本；
     /// `message_search_index`（FTS）是给跨会话的全局搜索（`MessageSearchView`）
     /// 用的 —— 聊天页内搜索用它反而要另开查询面。两者共存，互不替代。
+    ///
+    /// ## 第 258 轮：接上了 UI
+    /// 这三个成员此前**没有任何视图引用**（`find_dead_swift.py` 一直列在
+    /// 「完全未引用」里，但那是 report-only，没有关卡拦）。现在 `ChatView`
+    /// 用 `.searchable` 接了 `searchText`，`messageScroll` 在搜索态换数据源。
     @Published var searchText: String = ""
 
     /// 搜索是否在生效（有非空白关键词）。
@@ -218,13 +223,35 @@ final class ChatViewModel: ObservableObject {
     ///
     /// ⚠️ **不改 `displayMessages` 的语义**（19 处引用的是"完整展示列表"）——
     /// 这是给搜索态 ForEach 用的**新**计算属性，搜索时由视图换数据源。
-    /// `localizedStandardContains`：与系统搜索同口径（大小写不敏感、
-    /// 忽略变音符号差异）。图片/语音/视频消息正文为空，天然不命中
-    /// —— 与"搜的是一句话"的直觉一致。
     var searchFilteredMessages: [ChatSession.Message] {
-        guard isSearchFiltering else { return displayMessages }
-        let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return displayMessages.filter { $0.text.localizedStandardContains(keyword) }
+        Self.filter(displayMessages, by: searchText)
+    }
+
+    /// 过滤逻辑本体 —— 抽成静态纯函数，便于单测（不需要构造整个 ViewModel）。
+    ///
+    /// ## 为什么用 `localizedStandardContains`
+    /// 与系统搜索同口径：大小写不敏感、忽略变音符号差异。
+    /// 用户搜"Hello"应该命中"hello"，搜"café"应该命中"cafe"。
+    ///
+    /// ## 为什么图片/语音消息天然不命中
+    /// 它们的 `text` 为空串。`"".localizedStandardContains("x")` 为 false，
+    /// 与"搜的是一句话"的直觉一致 —— 不需要额外排除逻辑。
+    ///
+    /// - Parameters:
+    ///   - messages: 完整展示列表
+    ///   - query: 用户输入；空白串表示不搜索，原样返回
+    ///
+    /// ⚠️ 必须 `nonisolated`：`ChatViewModel` 整体是 `@MainActor`，静态方法会
+    /// 继承这个隔离。但这函数**只读入参、不碰任何共享状态**，标成主线程隔离
+    /// 只会让测试和其它线程调用方被迫跳主线程（编译期直接报
+    /// `call to main actor-isolated static method in a synchronous nonisolated context`）。
+    nonisolated static func filter(
+        _ messages: [ChatSession.Message],
+        by query: String
+    ) -> [ChatSession.Message] {
+        let keyword = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !keyword.isEmpty else { return messages }
+        return messages.filter { $0.text.localizedStandardContains(keyword) }
     }
 
     var isGenerating: Bool {
