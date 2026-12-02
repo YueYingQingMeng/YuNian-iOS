@@ -88,6 +88,47 @@ struct CharacterCardImporter {
         )
     }
 
+    // MARK: - 落库前查重（同名覆盖确认，B18）
+
+    /// 卡片世界书的最终名称。
+    ///
+    /// 非空角色名沿用「<名字> · 角色卡世界书」：同名二次导入会命中仓储的
+    /// 按名覆盖，是否确认由调用方决定（见 `worldbookPlan`）。
+    ///
+    /// 空角色名**不能**让所有无名卡共用「未命名角色 · 角色卡世界书」——
+    /// 那会让第二张无名卡静默覆盖第一张。这里按 B17 的约定生成
+    /// 「… 2」「… 3」，每次导入各占一行、谁也不会覆盖谁。
+    static func worldbookName(for preview: Preview, existingNames: Set<String>) -> String {
+        let base = preview.resolvedName + " · 角色卡世界书"
+        guard preview.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return base
+        }
+        guard existingNames.contains(base) else { return base }
+        var index = 2
+        while existingNames.contains("\(base) \(index)") { index += 1 }
+        return "\(base) \(index)"
+    }
+
+    /// 落库前的只读计划：最终名称 + 同名已有行。
+    ///
+    /// `existing != nil` 表示仓储的 `save` 会**整本覆盖**这一行（含归属）。
+    /// 调用方必须先弹出确认；取消则一个字节都不写（角色也不创建）。
+    ///
+    /// 查重与 `save` 使用同一套名称口径（`worldbookName` 生成的名字再交给
+    /// `WorldbookRepository.findByName`），保证「确认框里说会被覆盖的那一行」
+    /// 就是 `save` 真正会 UPDATE 的那一行。
+    struct WorldbookPlan: Equatable {
+        var name: String
+        var existing: WorldbookRepository.Book?
+    }
+
+    static func worldbookPlan(for preview: Preview,
+                              database: YuNianDatabase) -> WorldbookPlan {
+        let books = WorldbookRepository(database: database)
+        let name = worldbookName(for: preview, existingNames: books.existingNames())
+        return WorldbookPlan(name: name, existing: books.findByName(name))
+    }
+
     // MARK: - 落库
 
     struct ImportResult: Equatable {
@@ -107,11 +148,16 @@ struct CharacterCardImporter {
     /// 而 `worldbooks.companionId = 该角色` 的语义是明确的：
     /// 按伴侣合成时 `row.companionId == companionId` 命中，只有 ta 用得到。
     /// 所以这里**只用归属**，不叠加那层冗余且会漏的绑定。
+    ///
+    /// - Parameter worldbookName: 调用方先用 `worldbookPlan` 算好并确认过的名称。
+    ///   传 nil 时保持旧行为（`<名字> · 角色卡世界书`，同名即覆盖）——
+    ///   「要不要问用户」属于调用方策略，仓储的按名覆盖语义不变。
     @discardableResult
     static func save(_ preview: Preview,
                      importWorld: Bool,
                      companions: CompanionRepository?,
-                     database: YuNianDatabase?) throws -> ImportResult {
+                     database: YuNianDatabase?,
+                     worldbookName: String? = nil) throws -> ImportResult {
         guard let companions else { throw ImportError.environmentNotReady }
 
         let id = try companions.create(
@@ -132,7 +178,8 @@ struct CharacterCardImporter {
         if importWorld, preview.hasWorld, let database {
             let books = WorldbookRepository(database: database)
             // 归属到该角色：专属书，只有 ta 的回合会带上（见上面关于绑定规则的说明）
-            let bookId = books.save(name: preview.resolvedName + " · 角色卡世界书",
+            let finalName = worldbookName ?? (preview.resolvedName + " · 角色卡世界书")
+            let bookId = books.save(name: finalName,
                                     json: preview.worldJSON,
                                     companionId: id)
             if bookId > 0 {

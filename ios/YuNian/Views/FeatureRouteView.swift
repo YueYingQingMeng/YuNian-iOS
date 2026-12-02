@@ -143,7 +143,11 @@ private struct PurposeRouteDetailView: View {
     @State private var resolved: FeatureRouteResolution?
     @State private var modelDraft = ""
     @State private var tts = TtsSettings()
+    /// 七个朗读设置键**全部读通**后才置 true。读取失败时保持 false，
+    /// `saveTTS` 因此跳过整包写入（BACKLOG E7 剩余）。
     @State private var ttsLoaded = false
+    /// 读取失败的说明；与 `ttsLoaded == false` 一起决定界面是否显示控件。
+    @State private var ttsLoadError: TtsSettingsLoadError?
     @State private var status: String?
     /// 试听（第 208 轮）：必须由被持有的对象拿住播放器（见 `VoicePreviewer`）。
     @StateObject private var previewer = VoicePreviewer()
@@ -207,9 +211,15 @@ private struct PurposeRouteDetailView: View {
             }
 
             if purpose == .tts, resolved?.isBound == true {
-                ttsSection
-                autoReadSection
-                voiceProfileSection
+                if let ttsLoadError {
+                    // 读不全就不展示控件：界面上的默认值会让人误以为
+                    // "当前配置就是这样"，而任何编辑又不会保存。
+                    ttsUnavailableSection(ttsLoadError, colors: c)
+                } else if ttsLoaded {
+                    ttsSection
+                    autoReadSection
+                    voiceProfileSection
+                }
             }
 
             if let status {
@@ -275,6 +285,23 @@ private struct PurposeRouteDetailView: View {
     }
 
     // MARK: - 朗读参数
+
+    /// 读取失败时的替代内容：只给说明，不给控件。
+    ///
+    /// 控件不显示是因为 `tts` 此时还是默认值 —— 展示出来等于撒谎；
+    /// 写入则由 `saveTTS` 的 `ttsLoaded` 守卫统一跳过。
+    private func ttsUnavailableSection(_ error: TtsSettingsLoadError,
+                                       colors c: YNTheme.Palette) -> some View {
+        Section {
+            Label(error.message, systemImage: "exclamationmark.triangle.fill")
+                .font(.subheadline)
+                .foregroundStyle(c.warning)
+        } header: {
+            Text("朗读参数")
+        } footer: {
+            Text("朗读设置必须七项全部读出后才能保存。本次已跳过所有写入，原有配置保持原样；返回上一页再进来会重试读取。")
+        }
+    }
 
     @ViewBuilder
     private var ttsSection: some View {
@@ -574,8 +601,18 @@ private struct PurposeRouteDetailView: View {
         resolved = (try? repo.resolve(purpose: purpose)) ?? nil
         modelDraft = resolved?.isModelOverridden == true ? (resolved?.model ?? "") : ""
         if purpose == .tts, !ttsLoaded {
-            tts = TtsSettings.load(from: repo)
-            ttsLoaded = true
+            switch TtsSettingsStrictLoader.load(from: repo) {
+            case .success(let loaded):
+                // 先置 loaded 再赋值：赋值会触发 onChange → saveTTS，
+                // 此刻守卫就应处于放行状态（与旧实现的可见行为一致）。
+                ttsLoaded = true
+                ttsLoadError = nil
+                tts = loaded
+            case .failure(let error):
+                // 保持 ttsLoaded == false：saveTTS 跳过任何写入。
+                // 不把半份默认值赋给 tts —— 那正是 E7 要防的。
+                ttsLoadError = error
+            }
         }
     }
 
@@ -627,7 +664,93 @@ private struct PurposeRouteDetailView: View {
     }
 
     private func saveTTS(_ value: TtsSettings) {
-        guard purpose == .tts, ttsLoaded, let repo = environment.apiConfigs else { return }
+        // ttsLoaded 只在**七键全部读通**后为 true；读取失败时这里是唯一闸门，
+        // 防止首次编辑把没读出来的键整包写成默认值（BACKLOG E7 剩余）。
+        guard purpose == .tts, ttsLoaded, ttsLoadError == nil,
+              let repo = environment.apiConfigs else { return }
         try? value.save(to: repo)
+    }
+}
+
+// MARK: - 朗读设置的严格读取（BACKLOG E7 剩余）
+
+/// `TtsSettings` 七键的**全有或全无**读取。
+///
+/// `TtsSettings.load` 对每个键单独 `try?`：某个键读库失败时静默用默认值，
+/// 而界面 `onChange(of: tts)` 会把整包 7 个键写回去 —— 一次编辑就把
+/// 没读出来的真实配置覆盖成默认。这里要求 7 个键**全部读通**才返回成功：
+///
+/// - 键不存在 → 默认值（没配过，正常情况）；
+/// - 读库抛错 → 失败；
+/// - 协议 / 格式的枚举值无法解析 → 失败。
+///
+/// 布尔键沿用 `TtsSettings.load` 的语义（值 == "1" 为真，其余为假）——
+/// 这只是解释方式，不是解析失败，不为它引入与正常保存路径不同的行为。
+enum TtsSettingsStrictLoader {
+
+    static func load(from repo: ApiConfigRepository) -> Result<TtsSettings, TtsSettingsLoadError> {
+        do {
+            var settings = TtsSettings()
+            if let voice = try repo.metaValue(forKey: TtsSettings.voiceKey) {
+                settings.voice = voice
+            }
+            if let raw = try repo.metaValue(forKey: TtsSettings.protocolKey) {
+                guard let proto = TtsClient.SpeechProtocol(rawValue: raw) else {
+                    return .failure(.invalidValue(key: TtsSettings.protocolKey, value: raw))
+                }
+                settings.proto = proto
+            }
+            if let raw = try repo.metaValue(forKey: TtsSettings.formatKey) {
+                guard let format = TtsClient.Format(rawValue: raw) else {
+                    return .failure(.invalidValue(key: TtsSettings.formatKey, value: raw))
+                }
+                settings.format = format
+            }
+            settings.skipParentheses =
+                (try repo.metaValue(forKey: TtsSettings.skipParenthesesKey)) == "1"
+            settings.autoRead =
+                (try repo.metaValue(forKey: TtsSettings.autoReadKey)) == "1"
+            if let value = try repo.metaValue(forKey: TtsSettings.voiceDesignKey) {
+                settings.voiceDesign = value
+            }
+            if let value = try repo.metaValue(forKey: TtsSettings.voiceCloneSampleKey) {
+                settings.voiceCloneSampleFileName = value
+            }
+            return .success(settings)
+        } catch {
+            return .failure(.unreadable(error.localizedDescription))
+        }
+    }
+}
+
+/// 朗读设置读取失败的原因（只用于界面说明与测试断言）。
+enum TtsSettingsLoadError: Error, Equatable {
+    /// 读库本身失败（例如 `app_meta` 不可读）。
+    case unreadable(String)
+    /// 键存在但值无法解析成期望的类型。
+    case invalidValue(key: String, value: String)
+
+    /// 面向用户的一句话。
+    var message: String {
+        switch self {
+        case .unreadable(let detail):
+            return "读取朗读设置失败（\(detail)）"
+        case .invalidValue(let key, let value):
+            return "朗读设置项「\(Self.label(for: key))」的值「\(value)」无法识别"
+        }
+    }
+
+    /// 键 → 界面里的中文名。
+    static func label(for key: String) -> String {
+        switch key {
+        case TtsSettings.voiceKey: return "音色"
+        case TtsSettings.protocolKey: return "接口协议"
+        case TtsSettings.formatKey: return "音频格式"
+        case TtsSettings.skipParenthesesKey: return "跳过括号内容"
+        case TtsSettings.autoReadKey: return "自动朗读新回复"
+        case TtsSettings.voiceDesignKey: return "音色描述"
+        case TtsSettings.voiceCloneSampleKey: return "参考音频"
+        default: return key
+        }
     }
 }

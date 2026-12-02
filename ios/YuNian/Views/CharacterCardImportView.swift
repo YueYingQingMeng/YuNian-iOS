@@ -35,6 +35,18 @@ struct CharacterCardImportView: View {
     @State private var showFilePicker = false
     @State private var notice: String?
     @State private var copied = false
+    /// 保存时发现同名世界书：先挂起等待确认。挂起期间**不写库**（角色也不创建）。
+    @State private var pendingOverwrite: OverwriteRequest?
+
+    /// 待确认的同名覆盖请求。
+    ///
+    /// 保存的是待导入的预览与最终书名的**快照**：弹窗弹出后即使用户状态变化，
+    /// 确认写入的也必须是弹窗里描述的那一份内容。
+    private struct OverwriteRequest {
+        let preview: CharacterCardImporter.Preview
+        let worldbookName: String
+        let existing: WorldbookRepository.Book
+    }
 
     var body: some View {
         let c = YNTheme.palette(scheme)
@@ -67,6 +79,32 @@ struct CharacterCardImportView: View {
                       allowedContentTypes: [.json, .png, .image],
                       allowsMultipleSelection: false) { result in
             handleFilePick(result)
+        }
+        // B18：同名角色卡世界书要先确认再覆盖（取消则完全不写）。
+        //
+        // 用 `isPresented` 的显式 Binding 而不是 `item:`：挂起时同时驱动
+        // 弹窗与「创建按钮无动作」，避免 isPresented 置 false 与动作执行
+        // 谁先谁后（点「覆盖」必须真的写）。
+        .confirmationDialog("将覆盖已有角色卡世界书？",
+                            isPresented: Binding(
+                                get: { pendingOverwrite != nil },
+                                set: { if !$0 { pendingOverwrite = nil } }),
+                            titleVisibility: .visible,
+                            presenting: pendingOverwrite) { request in
+            Button("覆盖并导入", role: .destructive) {
+                confirmOverwrite(request)
+            }
+            Button("取消", role: .cancel) {
+                // 取消 = 完全不写：不建角色、不动旧书。
+                pendingOverwrite = nil
+                notice = "已取消，未写入任何内容。"
+            }
+        } message: { request in
+            Text("""
+            将覆盖已有世界书《\(request.existing.name)》（归属：\(ownerText(request.existing.companionId))）。
+            它的 JSON 与全部条目会被整本替换，归属改为本次新建的角色「\(request.preview.resolvedName)」；原内容与旧归属不会保留。
+            确认后仍会创建一个新角色。
+            """)
         }
     }
 
@@ -219,14 +257,45 @@ struct CharacterCardImportView: View {
         }
     }
 
+    /// 保存按钮：先**只读**查重，同名则挂起确认，确认前不写库。
+    ///
+    /// 查重放在界面（而不是 `save` / 仓储）是刻意的：仓储的按名覆盖语义
+    /// 被幂等路径依赖，不能动；「要不要问用户」属于界面策略。
     private func save() {
         guard let preview else { return }
+        // 只有真的会写世界书时才需要确认（没内嵌书 / 关了开关 / 没库）。
+        var resolvedWorldbookName: String?
+        if importWorld, preview.hasWorld, let database = environment.database {
+            let plan = CharacterCardImporter.worldbookPlan(for: preview, database: database)
+            if let existing = plan.existing {
+                pendingOverwrite = OverwriteRequest(
+                    preview: preview,
+                    worldbookName: plan.name,
+                    existing: existing
+                )
+                return
+            }
+            resolvedWorldbookName = plan.name
+        }
+        commit(preview, worldbookName: resolvedWorldbookName)
+    }
+
+    /// 用户在确认弹窗里选了「覆盖并导入」。
+    private func confirmOverwrite(_ request: OverwriteRequest) {
+        pendingOverwrite = nil
+        commit(request.preview, worldbookName: request.worldbookName)
+    }
+
+    /// 真正落库（新建角色 + 按最终书名写入 / 覆盖世界书）。
+    private func commit(_ preview: CharacterCardImporter.Preview,
+                        worldbookName: String?) {
         do {
             try CharacterCardImporter.save(
                 preview,
                 importWorld: importWorld,
                 companions: environment.companions,
-                database: environment.database
+                database: environment.database,
+                worldbookName: worldbookName
             )
             onImported()
             dismiss()
@@ -235,5 +304,15 @@ struct CharacterCardImportView: View {
         } catch {
             notice = "创建失败：写库出错（见 App 日志 card.import）"
         }
+    }
+
+    /// 归属文案（读不到角色名时退回 id）。
+    private func ownerText(_ companionId: Int64?) -> String {
+        guard let id = companionId else { return "全局" }
+        guard let repo = environment.companions,
+              let companion = try? repo.fetch(id: id) else {
+            return "角色 #\(id)"
+        }
+        return "角色：\(companion.name)"
     }
 }

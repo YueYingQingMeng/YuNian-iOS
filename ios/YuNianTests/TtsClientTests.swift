@@ -1,3 +1,4 @@
+import GRDB
 import XCTest
 
 /// `TtsClient` 的纯逻辑规格（协议规整 / 音频嗅探 / 文本清理）。
@@ -557,6 +558,111 @@ final class TtsClientTests: XCTestCase {
         let cleared = TtsSettings.load(from: repo)
         XCTAssertEqual(cleared.voiceDesign, "")
         XCTAssertEqual(cleared.voiceCloneSampleFileName, "")
+    }
+
+    // MARK: - E7 剩余：七键严格读取（FeatureRouteView 保存守卫）
+
+    /// 临时库 + 仓储（与 FeatureRouteTests 的造法一致）。
+    private func makeConfigRepo() throws -> (ApiConfigRepository, YuNianDatabase, URL) {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ttsstrict_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let database = try YuNianDatabase(databaseURL: dir.appendingPathComponent("yunian_database"))
+        return (ApiConfigRepository(database: database), database, dir)
+    }
+
+    /// 键不存在 = 没配过 = 默认值，属于**正常成功**。
+    func testStrictTtsLoadTreatsMissingKeysAsDefaults() throws {
+        let (repo, _, dir) = try makeConfigRepo()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let loaded = try TtsSettingsStrictLoader.load(from: repo).get()
+        XCTAssertEqual(loaded, TtsSettings(), "空库应得到与 load 相同的默认值")
+    }
+
+    /// 七个键都读得出来时，结果与 `TtsSettings.load` 完全一致。
+    func testStrictTtsLoadReadsAllSevenKeys() throws {
+        let (repo, _, dir) = try makeConfigRepo()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        var settings = TtsSettings()
+        settings.voice = "冰糖"
+        settings.proto = .mimo
+        settings.format = .wav
+        settings.skipParentheses = true
+        settings.autoRead = true
+        settings.voiceDesign = "年轻女声，语速稍慢"
+        settings.voiceCloneSampleFileName = "voice_sample.wav"
+        try settings.save(to: repo)
+
+        XCTAssertEqual(try TtsSettingsStrictLoader.load(from: repo).get(), settings)
+        XCTAssertEqual(try TtsSettingsStrictLoader.load(from: repo).get(),
+                       TtsSettings.load(from: repo), "正常路径与旧 load 行为一致")
+    }
+
+    /// 协议值无法解析 → 失败（旧 `load` 会静默用 `.auto`，正是要堵的口子）。
+    func testStrictTtsLoadRejectsUnparseableProtocol() throws {
+        let (repo, _, dir) = try makeConfigRepo()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try repo.setMetaValue("bogus-proto", forKey: TtsSettings.protocolKey)
+
+        do {
+            _ = try TtsSettingsStrictLoader.load(from: repo).get()
+            XCTFail("无法解析的协议值必须算读取失败")
+        } catch {
+            XCTAssertEqual(error as? TtsSettingsLoadError,
+                           .invalidValue(key: TtsSettings.protocolKey, value: "bogus-proto"))
+        }
+    }
+
+    /// 格式值无法解析 → 失败。
+    func testStrictTtsLoadRejectsUnparseableFormat() throws {
+        let (repo, _, dir) = try makeConfigRepo()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try repo.setMetaValue("ogg", forKey: TtsSettings.formatKey)
+
+        do {
+            _ = try TtsSettingsStrictLoader.load(from: repo).get()
+            XCTFail("无法解析的音频格式必须算读取失败")
+        } catch {
+            XCTAssertEqual(error as? TtsSettingsLoadError,
+                           .invalidValue(key: TtsSettings.formatKey, value: "ogg"))
+        }
+    }
+
+    /// 读库本身失败 → 失败（不是"全部按默认值"）。
+    func testStrictTtsLoadReportsUnreadableDatabase() throws {
+        let (repo, database, dir) = try makeConfigRepo()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        // 模拟读失败：让 app_meta 表消失。
+        try database.pool.write { db in
+            try db.execute(sql: "DROP TABLE app_meta")
+        }
+
+        do {
+            _ = try TtsSettingsStrictLoader.load(from: repo).get()
+            XCTFail("读库失败必须算读取失败，否则界面会拿默认值整包覆盖")
+        } catch {
+            guard case .unreadable = (error as? TtsSettingsLoadError) else {
+                return XCTFail("应报 unreadable，实际：\(error)")
+            }
+        }
+    }
+
+    /// 失败说明要是人能读懂的（界面直接展示它）。
+    func testStrictTtsLoadErrorMessagesAreReadable() {
+        XCTAssertEqual(
+            TtsSettingsLoadError.invalidValue(key: TtsSettings.protocolKey, value: "bogus").message,
+            "朗读设置项「接口协议」的值「bogus」无法识别"
+        )
+        XCTAssertEqual(
+            TtsSettingsLoadError.invalidValue(key: TtsSettings.formatKey, value: "ogg").message,
+            "朗读设置项「音频格式」的值「ogg」无法识别"
+        )
+        XCTAssertTrue(
+            TtsSettingsLoadError.unreadable("no such table: app_meta").message
+                .contains("no such table: app_meta")
+        )
     }
 
 }

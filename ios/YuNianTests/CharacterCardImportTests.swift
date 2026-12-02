@@ -34,6 +34,24 @@ final class CharacterCardImportTests: XCTestCase {
                "1":{"keys":["咖啡"],"content":"她只喝美式","insertion_order":1,"enabled":true}}}}}
     """
 
+    /// 与 `v2JSON` **同名**但内容不同的卡片：验证覆盖确实是整本替换。
+    private static let updatedV2JSON = """
+    {"spec":"chara_card_v2","spec_version":"2.0",
+     "data":{"name":"测试卡","description":"新的设定正文","personality":"新的性格",
+             "scenario":"","first_mes":"hi","mes_example":"","system_prompt":"新的指令",
+             "character_book":{"name":"内嵌世界","entries":{
+               "1":{"keys":["拿铁"],"content":"她现在改喝拿铁","insertion_order":1,"enabled":true}}}}}
+    """
+
+    /// 没有名字但有内嵌世界书的卡片（空名回落成唯一序号名）。
+    private static let emptyNameV2JSON = """
+    {"spec":"chara_card_v2","spec_version":"2.0",
+     "data":{"name":"","description":"","personality":"x",
+             "scenario":"","first_mes":"","mes_example":"","system_prompt":"",
+             "character_book":{"name":"内嵌世界","entries":{
+               "1":{"keys":["k"],"content":"条目","insertion_order":1,"enabled":true}}}}}
+    """
+
     /// 构造最小 PNG：签名 + tEXt(chara=base64 JSON) + IEND。
     /// 与 Rust 单测的做法一致 —— **不校验 CRC**，所以不需要 zlib。
     private static func makePNG(json: String) -> Data {
@@ -208,5 +226,113 @@ final class CharacterCardImportTests: XCTestCase {
 
     func testImportErrorHasReadableMessage() {
         XCTAssertEqual(CharacterCardImporter.ImportError.environmentNotReady.message, "运行环境未就绪")
+    }
+
+    // MARK: - B18：同名角色卡二次导入
+
+    /// 第二次导入同名卡片：只读查重能发现同名书，但**确认前不写任何东西**。
+    ///
+    /// 界面的「取消」路径等价于：只调用 `worldbookPlan`，不调用 `save`。
+    func testSameNameSecondImportDoesNotWriteBeforeConfirmation() throws {
+        let (companions, database, dir) = try makeEnv()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let firstPreview = try XCTUnwrap(CharacterCardImporter.preview(json: Self.v2JSON))
+        let first = try CharacterCardImporter.save(firstPreview, importWorld: true,
+                                                    companions: companions, database: database)
+        let books = WorldbookRepository(database: database)
+        let firstBook = try XCTUnwrap(books.list().first)
+
+        let secondPreview = try XCTUnwrap(CharacterCardImporter.preview(json: Self.updatedV2JSON))
+        XCTAssertEqual(secondPreview.name, "测试卡", "两次是同一张卡（同名）")
+
+        let plan = CharacterCardImporter.worldbookPlan(for: secondPreview, database: database)
+        XCTAssertEqual(plan.name, firstBook.name, "查重口径与写入口径一致")
+        XCTAssertEqual(plan.existing?.id, firstBook.id, "命中的就是 save 会覆盖的那一行")
+
+        // 确认前：角色与世界书都没有变化（不多行、不改归属、不换内容）。
+        XCTAssertEqual(try companions.fetchAll().count, 1)
+        XCTAssertEqual(books.list().count, 1)
+        let untouched = try XCTUnwrap(books.findByName(plan.name))
+        XCTAssertEqual(untouched.companionId, first.companionId)
+    }
+
+    /// 用户点「覆盖并导入」后：整本替换、归属改为新角色；世界书仍只有一行。
+    func testConfirmedSameNameImportOverwritesAndRewritesOwnership() throws {
+        let (companions, database, dir) = try makeEnv()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let firstPreview = try XCTUnwrap(CharacterCardImporter.preview(json: Self.v2JSON))
+        let first = try CharacterCardImporter.save(firstPreview, importWorld: true,
+                                                    companions: companions, database: database)
+        let firstBook = try XCTUnwrap(WorldbookRepository(database: database).list().first)
+
+        let secondPreview = try XCTUnwrap(CharacterCardImporter.preview(json: Self.updatedV2JSON))
+        let plan = CharacterCardImporter.worldbookPlan(for: secondPreview, database: database)
+        // 确认后走与界面 commit 相同的调用（带上已确认的书名）。
+        let second = try CharacterCardImporter.save(secondPreview, importWorld: true,
+                                                     companions: companions, database: database,
+                                                     worldbookName: plan.name)
+
+        XCTAssertNotEqual(second.companionId, first.companionId, "每次导入都创建一个新角色")
+        XCTAssertEqual(second.worldbookId, firstBook.id, "覆盖同一行，不新建")
+
+        let after = WorldbookRepository(database: database).list()
+        XCTAssertEqual(after.count, 1, "同名覆盖不该多出一行")
+        let overwritten = try XCTUnwrap(after.first)
+        XCTAssertEqual(overwritten.id, firstBook.id)
+        XCTAssertEqual(overwritten.companionId, second.companionId, "归属改为新角色")
+        XCTAssertTrue(overwritten.json.contains("她现在改喝拿铁"), "内容应替换为新卡")
+        XCTAssertFalse(overwritten.json.contains("她只喝美式"), "旧内容不该残留")
+
+        // 端到端：新角色拿得到新条目，旧角色不再拿这本（归属确实改了）。
+        XCTAssertTrue(
+            WorldbookRuntimeSync.synthForCompanion(database, companionId: second.companionId)
+                .contains("她现在改喝拿铁")
+        )
+        XCTAssertFalse(
+            WorldbookRuntimeSync.synthForCompanion(database, companionId: first.companionId)
+                .contains("她现在改喝拿铁")
+        )
+    }
+
+    /// 空角色名：世界书用唯一序号名，第二张无名卡不会覆盖第一张。
+    func testEmptyCardNameGetsUniqueWorldbookNames() throws {
+        let (companions, database, dir) = try makeEnv()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let preview = try XCTUnwrap(CharacterCardImporter.preview(json: Self.emptyNameV2JSON))
+
+        let firstPlan = CharacterCardImporter.worldbookPlan(for: preview, database: database)
+        XCTAssertEqual(firstPlan.name, "未命名角色 · 角色卡世界书")
+        XCTAssertNil(firstPlan.existing)
+        let first = try CharacterCardImporter.save(preview, importWorld: true,
+                                                    companions: companions, database: database,
+                                                    worldbookName: firstPlan.name)
+
+        let secondPlan = CharacterCardImporter.worldbookPlan(for: preview, database: database)
+        XCTAssertEqual(secondPlan.name, "未命名角色 · 角色卡世界书 2")
+        XCTAssertNil(secondPlan.existing, "唯一名不该命中已有书，也就不需要确认")
+        let second = try CharacterCardImporter.save(preview, importWorld: true,
+                                                     companions: companions, database: database,
+                                                     worldbookName: secondPlan.name)
+
+        let books = WorldbookRepository(database: database).list()
+        XCTAssertEqual(books.count, 2, "两次导入各占一行")
+        XCTAssertEqual(Set(books.map(\.name)),
+                       ["未命名角色 · 角色卡世界书", "未命名角色 · 角色卡世界书 2"])
+        XCTAssertEqual(Set(books.compactMap(\.companionId)),
+                       [first.companionId, second.companionId], "各自归属各的角色")
+    }
+
+    /// 序号从第一个空闲位继续，不重复使用已占用的名字。
+    func testWorldbookNameSkipsTakenSuffixes() throws {
+        let preview = try XCTUnwrap(CharacterCardImporter.preview(json: Self.emptyNameV2JSON))
+        let existing: Set<String> = [
+            "未命名角色 · 角色卡世界书",
+            "未命名角色 · 角色卡世界书 2",
+        ]
+        XCTAssertEqual(CharacterCardImporter.worldbookName(for: preview, existingNames: existing),
+                       "未命名角色 · 角色卡世界书 3")
     }
 }
