@@ -130,6 +130,7 @@ xcodebuild test \
 | `DeviceToolsTests` | 设备工具：星期映射（差一陷阱）/ 电量取整 / scheme 白名单 / 参数提取 |
 | `SkillChainTests` | 种子 → discover → loadContent 全链路 |
 | `BackupImporterTests` | 备份导入：按 name 重映射 ID / deviceId 改写 / anchorMessageId 二阶段 / 重复导入幂等 / 群消息系统哨兵 |
+| `BackupRestoreTests` | 覆盖恢复（第 258 轮）：成功路径（替换数据 / 正文与 FTS 一起重建）；**中途违反主键 → 整体回滚、原数据不动**；非予念备份（只有未知分区）被拒绝且不碰数据；概要分区计数 |
 | `BackupCryptoTests` | `.lybk` 容器：magic 校验 / 截断拒绝 / PBKDF2 密钥与夹具一致 / 端到端解密 / 错误密码 |
 | `WorldbookRuntimeSyncTests` | 世界书合成：priority 回落 / 去重并列取后者 / 排序与重编号 / 禁用与空白过滤 / map+array 双形态 / depth 条件 / 绑定规则 |
 | `SecuritySeedLoaderTests` | 种子装载与诊断 |

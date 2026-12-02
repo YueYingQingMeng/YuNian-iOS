@@ -503,7 +503,7 @@ enum BackupRestorer {
         let wipedRows: Int
     }
 
-    enum RestoreError: Error, CustomStringConvertible {
+    enum RestoreError: Error, Equatable, CustomStringConvertible {
         case badSections
         case writeFailed(String)
 
@@ -578,7 +578,16 @@ enum BackupRestorer {
     // MARK: 恢复执行
 
     static func restore(plaintext: Data, database: YuNianDatabase) throws -> Outcome {
-        guard let root = decode(plaintext), !root.isEmpty else {
+        // ⚠️ 必须**同时**确认「含至少一个已知分区」。
+        //
+        // 只判 `!root.isEmpty` 是一个会毁数据的漏洞：一份合法的
+        // `{"foo":[]}` 也能通过，然后事务里先把整库 DELETE 掉、发现没有
+        // 任何已知分区、插入 0 行 —— 结果是一次"成功"的空恢复。
+        // 界面靠 `summarize` 的 knownKeys 守住入口，但恢复函数本身
+        // 不能依赖调用方守规矩（测试 `testRestoreRejectsUnknownSections` 锁这条）。
+        guard let root = decode(plaintext), !root.isEmpty,
+              root.keys.contains(where: { knownKeys.contains($0) })
+        else {
             throw RestoreError.badSections
         }
         let localDeviceId = DeviceIdentity.deviceId
@@ -612,11 +621,41 @@ enum BackupRestorer {
                                                    table: table,
                                                    localDeviceId: localDeviceId, now: now))
                     }
-                    // messages 表的 conversationType 导出侧没带，按分区补
-                    if table == "messages", conversationType != nil,
-                       !columns.contains("conversationType") {
-                        columns.append("conversationType")
-                        values.append(conversationType)
+                    // messages 的会话语义在 JSON 里是**分区字段**，表里却是
+                    // conversationId / senderId 两列。导出侧刻意不带这两列
+                    // （单聊是 `companionId`，群聊是 `groupId` + `companionId`），
+                    // 恢复时按与 `BackupImporter` 相同的规则补出来 ——
+                    // 不补会直接踩 NOT NULL 约束（第 258 轮实测）。
+                    if table == "messages", let conversationType {
+                        if !columns.contains("conversationType") {
+                            columns.append("conversationType")
+                            values.append(conversationType)
+                        }
+                        if conversationType == "chat" {
+                            if !columns.contains("conversationId") {
+                                columns.append("conversationId")
+                                values.append((row["companionId"] as? NSNumber)?.int64Value ?? 0)
+                            }
+                            if !columns.contains("senderId") {
+                                // 与导入器一致：单聊的 senderId 恒为 1
+                                //（发言方由 `isFromUser` 表达）。
+                                columns.append("senderId")
+                                values.append(1)
+                            }
+                        } else {
+                            if !columns.contains("conversationId") {
+                                columns.append("conversationId")
+                                values.append((row["groupId"] as? NSNumber)?.int64Value ?? 0)
+                            }
+                            if !columns.contains("senderId") {
+                                columns.append("senderId")
+                                values.append((row["companionId"] as? NSNumber)?.int64Value ?? 0)
+                            }
+                            if !columns.contains("isFromUser") {
+                                columns.append("isFromUser")
+                                values.append(0)
+                            }
+                        }
                     }
                     guard !columns.isEmpty else { continue }
                     let placeholders = values.map { _ in "?" }.joined(separator: ", ")
