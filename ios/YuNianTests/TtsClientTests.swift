@@ -284,8 +284,12 @@ final class TtsClientTests: XCTestCase {
         }
     }
 
-    /// 音色设计/复刻模型在 iOS 上明确不支持（要额外字段与本地样本）。
-    func testSynthesizeRejectsVoiceCloneModel() async {
+    /// 音色复刻模型没有样本时必须**在触网之前**明确报错。
+    ///
+    /// ⚠️ 第 258 轮行为变更：此前 voiceclone / voicedesign 一律报
+    /// `unsupportedModel`（当时未实现）。现在两者都支持了，
+    /// 缺样本/缺描述是新的失败面。这条测试守住"发请求前就拦下"。
+    func testSynthesizeRejectsVoiceCloneModelWithoutSample() async {
         let plan = TtsClient.Plan(
             baseUrl: "https://api.xiaomimimo.com/v1",
             apiKey: "k",
@@ -298,10 +302,31 @@ final class TtsClientTests: XCTestCase {
         )
         do {
             _ = try await TtsClient().synthesize(plan)
-            XCTFail("复刻模型应当明确报不支持")
+            XCTFail("没有参考音频不该发起请求")
         } catch {
             XCTAssertEqual(error as? TtsClient.TtsError,
-                           TtsClient.TtsError.unsupportedModel(TtsClient.mimoModelVoiceClone))
+                           TtsClient.TtsError.missingVoiceSample)
+        }
+    }
+
+    /// 音色设计模型没有描述时同样要在触网前拦下。
+    func testSynthesizeRejectsVoiceDesignModelWithoutDescription() async {
+        let plan = TtsClient.Plan(
+            baseUrl: "https://api.xiaomimimo.com/v1",
+            apiKey: "k",
+            model: TtsClient.mimoModelVoiceDesign,
+            provider: "XIAOMI",
+            proto: .mimo,
+            voice: "",
+            format: .wav,
+            text: "你好"
+        )
+        do {
+            _ = try await TtsClient().synthesize(plan)
+            XCTFail("没有音色描述不该发起请求")
+        } catch {
+            XCTAssertEqual(error as? TtsClient.TtsError,
+                           TtsClient.TtsError.missingVoiceDesign)
         }
     }
 
@@ -352,4 +377,186 @@ final class TtsClientTests: XCTestCase {
         try settings.save(to: repo)
         XCTAssertNil(try repo.metaValue(forKey: TtsSettings.skipParenthesesKey))
     }
+
+
+    // MARK: - MiMo 三种模型的请求体（第 258 轮，B6）
+
+    /// 造一段带合法 WAV 魔数的字节。
+    private func wavBytes(count: Int = 64) -> Data {
+        var data = Data([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x41, 0x56, 0x45])
+        data.append(Data(repeating: 0, count: max(0, count - data.count)))
+        return data
+    }
+
+    /// 造一段带 ID3 头的 MP3 字节。
+    private func mp3Bytes() -> Data {
+        Data([0x49, 0x44, 0x33, 0x03, 0, 0, 0, 0, 0, 0]) + Data(repeating: 0, count: 32)
+    }
+
+    func testMimoPayloadTTSUsesVoice() throws {
+        let payload = try TtsClient.mimoPayload(
+            model: "mimo-v2.5-tts", text: "你好", voice: "冰糖",
+            voiceDesign: "", sample: nil, sampleMIME: nil
+        )
+        let audio = payload["audio"] as? [String: Any]
+        XCTAssertEqual(audio?["voice"] as? String, "冰糖")
+        XCTAssertEqual(audio?["format"] as? String, "wav")
+
+        let messages = payload["messages"] as? [[String: String]]
+        XCTAssertEqual(messages?.count, 2)
+        XCTAssertEqual(messages?.first?["role"], "user")
+        XCTAssertEqual(messages?.last?["role"], "assistant")
+        XCTAssertEqual(messages?.last?["content"], "你好", "待朗读文本必须在 assistant 里")
+    }
+
+    func testMimoPayloadTTSDefaultsVoiceWhenEmpty() throws {
+        let payload = try TtsClient.mimoPayload(
+            model: "mimo-v2.5-tts", text: "你好", voice: "  ",
+            voiceDesign: "", sample: nil, sampleMIME: nil
+        )
+        let audio = payload["audio"] as? [String: Any]
+        XCTAssertEqual(audio?["voice"] as? String, "mimo_default")
+    }
+
+    /// voicedesign：音色描述放 user 消息，**不能**带 audio.voice
+    /// （带了服务端会当成"预置音色"处理，设计描述被忽略）。
+    func testMimoPayloadVoiceDesignPutsDescriptionInUserMessage() throws {
+        let payload = try TtsClient.mimoPayload(
+            model: "mimo-v2.5-tts-voicedesign", text: "你好", voice: "冰糖",
+            voiceDesign: " 年轻女声，温柔一些，语速稍慢 ", sample: nil, sampleMIME: nil
+        )
+        let messages = payload["messages"] as? [[String: String]]
+        XCTAssertEqual(messages?.first?["content"], "年轻女声，温柔一些，语速稍慢")
+        XCTAssertEqual(messages?.last?["content"], "你好")
+
+        let audio = payload["audio"] as? [String: Any]
+        XCTAssertNil(audio?["voice"], "voicedesign 不能带 voice 字段")
+        XCTAssertEqual(audio?["format"] as? String, "wav")
+    }
+
+    func testMimoPayloadVoiceDesignRequiresDescription() {
+        XCTAssertThrowsError(
+            try TtsClient.mimoPayload(
+                model: "mimo-v2.5-tts-voicedesign", text: "你好", voice: "",
+                voiceDesign: "   ", sample: nil, sampleMIME: nil
+            )
+        ) { error in
+            XCTAssertEqual(error as? TtsClient.TtsError, .missingVoiceDesign)
+        }
+    }
+
+    /// voiceclone：`audio.voice` 是 data URI，user 消息为空。
+    func testMimoPayloadVoiceCloneUsesDataURI() throws {
+        let sample = wavBytes()
+        let payload = try TtsClient.mimoPayload(
+            model: "mimo-v2.5-tts-voiceclone", text: "你好", voice: "",
+            voiceDesign: "", sample: sample, sampleMIME: nil
+        )
+        let audio = payload["audio"] as? [String: Any]
+        XCTAssertEqual(
+            audio?["voice"] as? String,
+            "data:audio/wav;base64," + sample.base64EncodedString()
+        )
+        let messages = payload["messages"] as? [[String: String]]
+        XCTAssertEqual(messages?.first?["content"], "", "voiceclone 的 user 消息为空")
+        XCTAssertEqual(messages?.last?["content"], "你好")
+    }
+
+    func testMimoPayloadVoiceCloneRequiresSample() {
+        XCTAssertThrowsError(
+            try TtsClient.mimoPayload(
+                model: "mimo-v2.5-tts-voiceclone", text: "你好", voice: "",
+                voiceDesign: "", sample: nil, sampleMIME: nil
+            )
+        ) { error in
+            XCTAssertEqual(error as? TtsClient.TtsError, .missingVoiceSample)
+        }
+    }
+
+    func testMimoPayloadVoiceCloneRejectsNonAudio() {
+        XCTAssertThrowsError(
+            try TtsClient.mimoPayload(
+                model: "mimo-v2.5-tts-voiceclone", text: "你好", voice: "",
+                voiceDesign: "", sample: Data("hello, not audio".utf8), sampleMIME: nil
+            )
+        ) { error in
+            guard case .invalidVoiceSample = (error as? TtsClient.TtsError) else {
+                return XCTFail("应报 invalidVoiceSample，实际：\(error)")
+            }
+        }
+    }
+
+    /// 官方限制：base64 后不得超过 10MB。8MB 原始字节 ≈ 10.7MB base64。
+    func testMimoPayloadVoiceCloneRejectsOversize() {
+        let big = wavBytes(count: 8 * 1024 * 1024)
+        XCTAssertGreaterThan(big.count, 7_500_000, "构造的样本要足够大")
+        XCTAssertThrowsError(
+            try TtsClient.mimoPayload(
+                model: "mimo-v2.5-tts-voiceclone", text: "你好", voice: "",
+                voiceDesign: "", sample: big, sampleMIME: nil
+            )
+        ) { error in
+            guard case .invalidVoiceSample = (error as? TtsClient.TtsError) else {
+                return XCTFail("应报 invalidVoiceSample，实际：\(error)")
+            }
+        }
+    }
+
+    // MARK: - 参考音频魔数
+
+    func testDetectVoiceSampleMIME() {
+        XCTAssertEqual(TtsClient.detectVoiceSampleMIME(wavBytes()), "audio/wav")
+        XCTAssertEqual(TtsClient.detectVoiceSampleMIME(mp3Bytes()), "audio/mpeg")
+        XCTAssertEqual(TtsClient.detectVoiceSampleMIME(Data([0xFF, 0xFB, 0x90, 0x00])),
+                       "audio/mpeg", "MP3 帧同步")
+        XCTAssertNil(TtsClient.detectVoiceSampleMIME(Data("not audio".utf8)))
+        XCTAssertNil(TtsClient.detectVoiceSampleMIME(Data()))
+        XCTAssertNil(TtsClient.detectVoiceSampleMIME(Data([0x4F, 0x67, 0x67, 0x53])),
+                     "Ogg 不在官方允许范围内")
+    }
+
+    func testValidateVoiceSample() throws {
+        XCTAssertEqual(try TtsClient.validateVoiceSample(wavBytes()), "audio/wav")
+        XCTAssertEqual(try TtsClient.validateVoiceSample(mp3Bytes()), "audio/mpeg")
+
+        XCTAssertThrowsError(try TtsClient.validateVoiceSample(Data())) { error in
+            XCTAssertEqual(error as? TtsClient.TtsError, .missingVoiceSample)
+        }
+        XCTAssertThrowsError(try TtsClient.validateVoiceSample(Data("abc".utf8))) { error in
+            guard case .invalidVoiceSample = (error as? TtsClient.TtsError) else {
+                return XCTFail("应报 invalidVoiceSample，实际：\(error)")
+            }
+        }
+    }
+
+    // MARK: - 新设置键的往返
+
+    func testTtsSettingsPersistsVoiceDesignAndSample() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ttssettings3_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let database = try YuNianDatabase(
+            databaseURL: tmpDir.appendingPathComponent("yunian_database")
+        )
+        let repo = ApiConfigRepository(database: database)
+
+        var settings = TtsSettings()
+        settings.voiceDesign = "低沉男声，语速慢"
+        settings.voiceCloneSampleFileName = "voice_sample.wav"
+        try settings.save(to: repo)
+
+        let loaded = TtsSettings.load(from: repo)
+        XCTAssertEqual(loaded.voiceDesign, "低沉男声，语速慢")
+        XCTAssertEqual(loaded.voiceCloneSampleFileName, "voice_sample.wav")
+
+        settings.voiceDesign = ""
+        settings.voiceCloneSampleFileName = ""
+        try settings.save(to: repo)
+        let cleared = TtsSettings.load(from: repo)
+        XCTAssertEqual(cleared.voiceDesign, "")
+        XCTAssertEqual(cleared.voiceCloneSampleFileName, "")
+    }
+
 }

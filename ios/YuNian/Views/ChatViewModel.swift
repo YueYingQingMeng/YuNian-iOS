@@ -426,7 +426,13 @@ final class ChatViewModel: ObservableObject {
             proto: settings.proto,
             voice: voice,
             format: settings.format,
-            text: text
+            text: text,
+            voiceDesign: settings.voiceDesign,
+            // 只有 voiceclone 会用到样本；读不到就保持 nil，
+            // `mimoPayload` 会给出「需要先导入参考音频」的明确错误。
+            voiceCloneSample: TtsVoiceSampleStore.load(
+                fileName: settings.voiceCloneSampleFileName
+            )
         )
 
         ttsTask = Task { [weak self] in

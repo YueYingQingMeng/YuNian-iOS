@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// 用途线路 —— 四条线路各自选渠道与模型（P0 ②）。
 ///
@@ -146,6 +147,9 @@ private struct PurposeRouteDetailView: View {
     @State private var status: String?
     /// 试听（第 208 轮）：必须由被持有的对象拿住播放器（见 `VoicePreviewer`）。
     @StateObject private var previewer = VoicePreviewer()
+    /// 音色复刻的参考音频导入（第 258 轮）。
+    @State private var showVoiceSampleImporter = false
+    @State private var voiceSampleError: String?
 
     var body: some View {
         let c = YNTheme.palette(scheme)
@@ -222,6 +226,45 @@ private struct PurposeRouteDetailView: View {
             applyModel(silentlyWhenUnchanged: true)
         }
         .onChange(of: tts) { _, value in saveTTS(value) }
+        // 参考音频导入（第 258 轮）。
+        //
+        // 用系统 `fileImporter` 而不是 PhotosPicker：参考音频是**声音**，
+        // 常在「文件」里（用户从录音 App / 电脑拷进来），相册还得多一步导视频。
+        .fileImporter(
+            isPresented: $showVoiceSampleImporter,
+            allowedContentTypes: [.audio],
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else { return }
+                importVoiceSample(from: url)
+            case .failure(let error):
+                voiceSampleError = error.localizedDescription
+            }
+        }
+    }
+
+    /// 读取 + 校验 + 落盘 + 写回设置。
+    ///
+    /// 校验在**落盘之前**：不合法的文件不该先存进磁盘再报错 ——
+    /// 那样用户会看到"导入失败"但磁盘上留了个垃圾文件，
+    /// 而 `app_meta` 里的文件名已是新的。
+    private func importVoiceSample(from url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let data = try Data(contentsOf: url)
+            let mime = try TtsClient.validateVoiceSample(data)
+            let name = try TtsVoiceSampleStore.save(data, mime: mime)
+            tts.voiceCloneSampleFileName = name
+            voiceSampleError = nil
+            status = "已导入参考音频（\(mime == "audio/wav" ? "WAV" : "MP3")）。"
+        } catch let error as TtsClient.TtsError {
+            voiceSampleError = error.message
+        } catch {
+            voiceSampleError = error.localizedDescription
+        }
     }
 
     // MARK: - 朗读参数
@@ -251,6 +294,48 @@ private struct PurposeRouteDetailView: View {
                 }
             }
 
+            // ── 音色设计 / 音色复刻（第 258 轮，B6）───────────────
+            //
+            // 只在 MiMo 协议 + 对应模型时出现：别的组合下这两个字段没有意义，
+            // 显示出来只会让用户以为"填了就会生效"。
+            if isMimoProtocol, ttsModelKind == TtsClient.mimoModelVoiceDesign {
+                LabeledContent("音色描述") {
+                    TextField(
+                        "例如：年轻女声，温和偏轻，语速稍慢",
+                        text: $tts.voiceDesign,
+                        axis: .vertical
+                    )
+                    .lineLimit(2...4)
+                    .multilineTextAlignment(.trailing)
+                }
+            }
+
+            if isMimoProtocol, ttsModelKind == TtsClient.mimoModelVoiceClone {
+                Button {
+                    showVoiceSampleImporter = true
+                } label: {
+                    HStack {
+                        Label("参考音频", systemImage: "waveform.badge.plus")
+                        Spacer()
+                        Text(TtsVoiceSampleStore.displayName(
+                            fileName: tts.voiceCloneSampleFileName
+                        ) ?? "未导入")
+                            .foregroundStyle(c.textSecondary)
+                    }
+                }
+                if let voiceSampleError {
+                    Text(voiceSampleError)
+                        .font(.caption)
+                        .foregroundStyle(c.warning)
+                } else if !tts.voiceCloneSampleFileName.isEmpty {
+                    Button("移除参考音频", role: .destructive) {
+                        TtsVoiceSampleStore.remove(fileName: tts.voiceCloneSampleFileName)
+                        tts.voiceCloneSampleFileName = ""
+                        status = "已移除参考音频。"
+                    }
+                }
+            }
+
             Toggle("跳过括号内容", isOn: $tts.skipParentheses)
 
             // 试听（第 208 轮）：改完音色/协议/格式**当场听**。
@@ -273,8 +358,25 @@ private struct PurposeRouteDetailView: View {
             音色留空则用默认（OpenAI alloy / MiMo mimo_default）；MiMo 可选 冰糖、茉莉、苏打、白桦、Mia、Chloe、Milo、Dean。
             只列 mp3 与 wav —— iOS 用系统播放器朗读，裸 PCM 播不了。
             跳过括号内容 = Android 的同名开关，关闭时括号里的动作描写也会被念出来。
+
+            MiMo 三个模型的分工（在「模型」里填）：
+            · mimo-v2.5-tts —— 预置音色，用上面的「音色」；
+            · mimo-v2.5-tts-voicedesign —— 用文字描述设计音色，填「音色描述」；
+            · mimo-v2.5-tts-voiceclone —— 用一段 MP3/WAV 复刻声音，导入「参考音频」。
             """)
         }
+    }
+
+    /// 当前协议是否会走 MiMo 的对话式语音接口。
+    private var isMimoProtocol: Bool {
+        TtsClient.resolveProtocol(tts.proto, provider: resolved?.provider ?? "") == .mimo
+    }
+
+    /// 当前生效的 MiMo 模型（未填/未知值按普通 TTS 处理，与 `normalizeMimoModel` 一致）。
+    private var ttsModelKind: String {
+        let raw = resolved?.model.trimmingCharacters(in: .whitespaces) ?? ""
+        guard !raw.isEmpty else { return TtsClient.mimoModelTTS }
+        return TtsClient.normalizeMimoModel(raw)
     }
 
     // MARK: - 自动朗读（第 208 轮）

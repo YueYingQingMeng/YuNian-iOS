@@ -98,13 +98,26 @@ struct TtsClient {
         var voice: String
         var format: Format
         var text: String
+        /// `mimo-v2.5-tts-voicedesign` 的音色描述（voice 消息的内容）。
+        /// 其它模型忽略它。
+        var voiceDesign: String = ""
+        /// `mimo-v2.5-tts-voiceclone` 的参考音频字节。
+        /// **必须是 MP3 或 WAV**，且 base64 后不超过 10MB（官方限制）。
+        var voiceCloneSample: Data? = nil
+        /// 样本 MIME（`audio/wav` / `audio/mpeg`），与字节一起给出。
+        var voiceCloneSampleMIME: String? = nil
     }
 
     enum TtsError: Error, Equatable {
         case emptyText
         case missingKey
         case badBaseUrl(String)
+        /// 已废弃：音色设计/复刻现在已支持。保留 case 只为兼容旧调用点，
+        /// 新代码不应再抛它。
         case unsupportedModel(String)
+        case missingVoiceDesign
+        case missingVoiceSample
+        case invalidVoiceSample(String)
         case http(Int, String?)
         case notAudio(String)
         case emptyAudio
@@ -116,7 +129,12 @@ struct TtsClient {
             case .missingKey: return "该语音渠道没有可用的 API Key"
             case .badBaseUrl(let detail): return "接口地址不可用：\(detail)"
             case .unsupportedModel(let model):
-                return "iOS 暂不支持 \(model)（音色设计/复刻需要额外的字段与本地样本），请改用 mimo-v2.5-tts 或其他语音渠道"
+                return "不支持的语音模型：\(model)"
+            case .missingVoiceDesign:
+                return "音色设计模型需要先填写音色描述（例如年龄、音色质感、语气）"
+            case .missingVoiceSample:
+                return "音色复刻模型需要先导入一段参考音频"
+            case .invalidVoiceSample(let detail): return "参考音频不可用：\(detail)"
             case .http(let code, let detail): return "HTTP \(code)" + (detail.map { "：\($0)" } ?? "")
             case .notAudio(let detail): return "接口返回的不是音频：\(detail)"
             case .emptyAudio: return "接口返回了空音频"
@@ -195,23 +213,15 @@ struct TtsClient {
             throw TtsError.badBaseUrl("MiMo 只接受 https 且主机在白名单内的地址")
         }
         let model = Self.normalizeMimoModel(plan.model)
-        guard model == Self.mimoModelTTS else {
-            throw TtsError.unsupportedModel(model)
-        }
-        let voice = plan.voice.trimmingCharacters(in: .whitespaces).isEmpty
-            ? Self.defaultMimoVoice
-            : plan.voice.trimmingCharacters(in: .whitespaces)
-        // MiMo 的 `audio.format` 只认真 wav/pcm（`normalizeOutputFormat`）。
-        let format = "wav"
-
-        let payload: [String: Any] = [
-            "model": model,
-            "messages": [
-                ["role": "user", "content": "请将下一条 assistant 消息合成为自然中文语音。"],
-                ["role": "assistant", "content": text],
-            ],
-            "audio": ["format": format, "voice": voice],
-        ]
+        // 请求体由纯函数构造（可单测，见 `mimoPayload`）。
+        let payload = try Self.mimoPayload(
+            model: model,
+            text: text,
+            voice: plan.voice,
+            voiceDesign: plan.voiceDesign,
+            sample: plan.voiceCloneSample,
+            sampleMIME: plan.voiceCloneSampleMIME
+        )
         let body = try JSONSerialization.data(withJSONObject: payload)
 
         var request = URLRequest(
@@ -360,6 +370,114 @@ struct TtsClient {
         }
     }
 
+    // MARK: - MiMo 请求体（三种模型）
+
+    /// base64 串上限，官方文档：`voiceclone` 的 base64 不得超过 10MB。
+    static let mimoVoiceSampleMaxBase64Bytes = 10 * 1024 * 1024
+
+    /// 构造 MiMo `/chat/completions` 请求体。
+    ///
+    /// 官方文档（mimo.mi.com → 语音合成 MiMo-V2.5-TTS 系列）里三种模型的差异：
+    ///
+    /// | 模型 | user 消息 | assistant 消息 | audio |
+    /// |---|---|---|---|
+    /// | `mimo-v2.5-tts` | 固定指令 | 待朗读文本 | `{format, voice}` |
+    /// | `…-voicedesign` | **音色描述（必填）** | 待朗读文本 | `{format}` —— **不加 `voice`** |
+    /// | `…-voiceclone` | 空串 | 待朗读文本 | `{format, voice: "data:<mime>;base64,…"}` |
+    ///
+    /// 抽成纯函数是为了能单测字段形状 —— 这三条最容易被"看起来差不多"地写错，
+    /// 而写错之后服务端只会回一个 `400`，不会告诉你哪个字段不对。
+    static func mimoPayload(
+        model: String,
+        text: String,
+        voice: String,
+        voiceDesign: String,
+        sample: Data?,
+        sampleMIME: String?
+    ) throws -> [String: Any] {
+        let normalized = normalizeMimoModel(model)
+        // 输出固定 wav：iOS 用 AVPlayer 播，裸 PCM 播不了。
+        let format = "wav"
+
+        func body(userContent: String, audio: [String: Any]) -> [String: Any] {
+            [
+                "model": normalized,
+                "messages": [
+                    ["role": "user", "content": userContent],
+                    ["role": "assistant", "content": text],
+                ],
+                "audio": audio,
+            ]
+        }
+
+        switch normalized {
+        case mimoModelVoiceDesign:
+            let description = voiceDesign.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !description.isEmpty else { throw TtsError.missingVoiceDesign }
+            return body(userContent: description, audio: ["format": format])
+
+        case mimoModelVoiceClone:
+            guard let sample, !sample.isEmpty else { throw TtsError.missingVoiceSample }
+            let mime = sampleMIME ?? detectVoiceSampleMIME(sample)
+            guard let mime else {
+                throw TtsError.invalidVoiceSample("只支持 MP3 或 WAV")
+            }
+            let base64 = sample.base64EncodedString()
+            guard base64.utf8.count <= mimoVoiceSampleMaxBase64Bytes else {
+                throw TtsError.invalidVoiceSample("音频过大（base64 后需小于 10MB）")
+            }
+            return body(
+                userContent: "",
+                audio: ["format": format, "voice": "data:\(mime);base64,\(base64)"]
+            )
+
+        default:
+            let v = voice.trimmingCharacters(in: .whitespaces)
+            return body(
+                userContent: "请将下一条 assistant 消息合成为自然中文语音。",
+                audio: ["format": format,
+                        "voice": v.isEmpty ? defaultMimoVoice : v]
+            )
+        }
+    }
+
+    /// 识别参考音频的 MIME。只认官方允许的 MP3 / WAV。
+    ///
+    /// 用**魔数**而不是扩展名：用户从文件 App 导入时扩展名可能缺失或写错，
+    /// 而把非音频字节 base64 发上去，服务端只会回一个难懂的 400。
+    static func detectVoiceSampleMIME(_ data: Data) -> String? {
+        let bytes = [UInt8](data.prefix(12))
+        // RIFF....WAVE
+        if bytes.count >= 12,
+           bytes[0] == 0x52, bytes[1] == 0x49, bytes[2] == 0x46, bytes[3] == 0x46,
+           bytes[8] == 0x57, bytes[9] == 0x41, bytes[10] == 0x56, bytes[11] == 0x45 {
+            return "audio/wav"
+        }
+        // ID3 头
+        if bytes.count >= 3, bytes[0] == 0x49, bytes[1] == 0x44, bytes[2] == 0x33 {
+            return "audio/mpeg"
+        }
+        // MP3 帧同步：0xFF 后接 111xxxxx
+        if bytes.count >= 2, bytes[0] == 0xFF, bytes[1] & 0xE0 == 0xE0 {
+            return "audio/mpeg"
+        }
+        return nil
+    }
+
+    /// 导入样本时的校验（界面用）。返回 MIME，失败抛 `invalidVoiceSample`。
+    static func validateVoiceSample(_ data: Data) throws -> String {
+        guard !data.isEmpty else { throw TtsError.missingVoiceSample }
+        guard let mime = detectVoiceSampleMIME(data) else {
+            throw TtsError.invalidVoiceSample("只支持 MP3 或 WAV")
+        }
+        // 提前按 base64 后的长度判断，避免存进来才发现发不出去。
+        let estimated = (data.count + 2) / 3 * 4
+        guard estimated <= mimoVoiceSampleMaxBase64Bytes else {
+            throw TtsError.invalidVoiceSample("音频过大（base64 后需小于 10MB）")
+        }
+        return mime
+    }
+
     /// `extractAudioData`（:331-337）。
     static func extractMimoAudioBase64(_ data: Data) -> String? {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -472,6 +590,17 @@ struct TtsSettings: Equatable {
     /// 与 Android `ChatTtsConfig.skipParentheses` 的默认值一致：**false**。
     var skipParentheses = false
 
+    /// `mimo-v2.5-tts-voicedesign` 的音色描述。
+    ///
+    /// 官方建议覆盖四个维度：性别年龄、音色质感、情绪语气、语速节奏，
+    /// 1～4 句、10～100 字。留空时用该模型会**明确报错**，不会静默回退 ——
+    /// 否则用户会以为"设计没生效"，其实什么都没发。
+    var voiceDesign = ""
+
+    /// `mimo-v2.5-tts-voiceclone` 的参考音频**文件名**（实际字节在
+    /// `AppPaths.ttsSamplesDirectory()` 下）。
+    var voiceCloneSampleFileName = ""
+
     /// **自动朗读新回复**（第 208 轮）。
     ///
     /// ## 为什么默认关
@@ -488,6 +617,8 @@ struct TtsSettings: Equatable {
     static let formatKey = "feature_route.tts.format"
     static let skipParenthesesKey = "feature_route.tts.skip_parentheses"
     static let autoReadKey = "feature_route.tts.auto_read"
+    static let voiceDesignKey = "feature_route.tts.voice_design"
+    static let voiceCloneSampleKey = "feature_route.tts.voice_clone_sample"
 
     static func load(from repo: ApiConfigRepository) -> TtsSettings {
         var settings = TtsSettings()
@@ -506,6 +637,10 @@ struct TtsSettings: Equatable {
         // 缺键 = 没配过 = 用默认值 false（不要用"键存在即为真"那种读法）
         settings.skipParentheses = (try? repo.metaValue(forKey: skipParenthesesKey)) == "1"
         settings.autoRead = (try? repo.metaValue(forKey: autoReadKey)) == "1"
+        if let value = try? repo.metaValue(forKey: voiceDesignKey) { settings.voiceDesign = value }
+        if let value = try? repo.metaValue(forKey: voiceCloneSampleKey) {
+            settings.voiceCloneSampleFileName = value
+        }
         return settings
     }
 
@@ -515,6 +650,42 @@ struct TtsSettings: Equatable {
         try repo.setMetaValue(format.rawValue, forKey: Self.formatKey)
         try repo.setMetaValue(skipParentheses ? "1" : "", forKey: Self.skipParenthesesKey)
         try repo.setMetaValue(autoRead ? "1" : "", forKey: Self.autoReadKey)
+        try repo.setMetaValue(voiceDesign, forKey: Self.voiceDesignKey)
+        try repo.setMetaValue(voiceCloneSampleFileName, forKey: Self.voiceCloneSampleKey)
+    }
+}
+
+/// 音色复刻（MiMo voiceclone）参考音频的文件读写。
+///
+/// 只保留**一份**样本（同名覆盖）：voiceclone 的设置项是"这条线路用哪段声音"，
+/// 不存在同时需要多段的场景；留多份只会让用户分不清当前生效的是哪段。
+enum TtsVoiceSampleStore {
+
+    /// 保存样本，返回文件名。覆盖旧样本（含另一种扩展名的，避免格式切换后旧文件残留）。
+    static func save(_ data: Data, mime: String) throws -> String {
+        let ext = mime == "audio/wav" ? "wav" : "mp3"
+        let name = "voice_sample.\(ext)"
+        let dir = try AppPaths.ttsSamplesDirectory()
+        let other = "voice_sample.\(ext == "wav" ? "mp3" : "wav")"
+        try? FileManager.default.removeItem(at: dir.appendingPathComponent(other))
+        try data.write(to: dir.appendingPathComponent(name), options: .atomic)
+        return name
+    }
+
+    static func load(fileName: String) -> Data? {
+        guard !fileName.isEmpty, let dir = try? AppPaths.ttsSamplesDirectory() else { return nil }
+        return try? Data(contentsOf: dir.appendingPathComponent(fileName))
+    }
+
+    static func remove(fileName: String) {
+        guard !fileName.isEmpty, let dir = try? AppPaths.ttsSamplesDirectory() else { return }
+        try? FileManager.default.removeItem(at: dir.appendingPathComponent(fileName))
+    }
+
+    /// 给界面显示的名字（`voice_sample.wav` → `已导入 WAV`）。
+    static func displayName(fileName: String) -> String? {
+        guard !fileName.isEmpty else { return nil }
+        return fileName.hasSuffix(".wav") ? "已导入 WAV" : "已导入 MP3"
     }
 }
 

@@ -71,7 +71,11 @@ final class VoicePreviewer: ObservableObject {
             proto: settings.proto,
             voice: voice,
             format: settings.format,
-            text: Self.sampleText
+            text: Self.sampleText,
+            voiceDesign: settings.voiceDesign,
+            voiceCloneSample: TtsVoiceSampleStore.load(
+                fileName: settings.voiceCloneSampleFileName
+            )
         )
         task = Task { [weak self] in
             guard let self else { return }

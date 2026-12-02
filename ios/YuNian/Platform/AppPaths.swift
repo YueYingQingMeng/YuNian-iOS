@@ -72,6 +72,22 @@ enum AppPaths {
         return dir
     }
 
+    /// 音色复刻（MiMo voiceclone）的参考音频样本目录。
+    ///
+    /// ## 为什么放磁盘而不是 app_meta
+    /// `app_meta` 是 KV 字符串表，且与 Android 的备份导出共用。
+    /// 一段 10MB 上限的音频转成 base64 再塞进 KV，会让每份备份都膨胀、
+    /// 也会让 `metaValue` 的读取变慢。样本是**大二进制**，放文件系统更合适；
+    /// `app_meta` 里只存文件名。
+    ///
+    /// 与 attachments / stickers 分开：它既不是消息内容，也不是表情资源，
+    /// 清缓存或清理表情库时都不该被连带删除。
+    static func ttsSamplesDirectory() throws -> URL {
+        let dir = try applicationSupport().appendingPathComponent("tts_samples", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
     /// 生图产物目录（第 167 轮）。
     ///
     /// 对应 Kotlin `ImageGenerationService.kt:475` 的
