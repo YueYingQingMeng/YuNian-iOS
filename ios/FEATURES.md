@@ -296,6 +296,28 @@
 | C3 | 表情导入（单张） | ✅ | 输入名称 → 从相册选图 → 导入成功，「已有表情 (1)」并显示缩略图与绿色提示 |
 | C5/C6/C7 | 表情重命名 / 删除 / 预览 | ⚠️ 未走通 | 长按/点按未能稳定打开菜单（自动化手势受限），代码在、待手工验证 |
 
+### 补充验证（2026-12-03 · 本地 mock OpenAI 服务）
+
+> 用本地 mock（SSE + usage 帧）在不依赖真实 Key 的情况下跑通整条聊天链路，
+> 顺带验证 E4 调度日志，并**暴露并修复了一个真实 bug**（见下）。
+
+| # | 项 | 结果 | 证据 |
+|---|---|---|---|
+| A1/A2/A3 | 发文字 / 收回复 / 流式 | ✅ | mock 三段回复逐段到达并合并成一个气泡；`messages` 表用户/助手各一条 |
+| E4 | 回合调度日志 | ✅ | `agent_dispatch_log` 写入一行：provider=OPENAI、model、rounds=1、finishedReason=completed、toolNames、eventsJson（含 `ledger_tools`/`usage`/`bubble`）、querySummary |
+| H7 | 用量统计（数据面） | ✅ | 修复后 `token_usage` 写入两行（伴侣 + 全局）：12/7/19，requestCount=1 |
+
+**修复的 bug（Rust）**：流式响应解析完全丢弃 `usage` 帧。
+OpenAI 在 `stream_options.include_usage` 下单独发
+`{"choices":[],"usage":{...}}`，而 `handle_sse_line` 只取 content/reasoning/
+tool_calls/finish_reason。聊天恒走流式 → `token_usage` **永远为空**
+（非流式路径修过同类问题，流式这条漏了）。
+修复：SSE 解析累加 usage 并随结果 JSON 返回，`agent.rs` 据此产出 `usage` 事件。
+
+**环境前提**：模拟器里 Keychain 需要签名。`CODE_SIGNING_ALLOWED=NO`
+的构建没有 `keychain-access-groups` 权限（保存 Key 失败、聊天报「没有可用的
+API Key」，日志 -34018）。用 ad-hoc 签名 + entitlements 后正常。
+
 **本次未验证（需要外部条件）**：
 - A6–A19 图片/视频/语音消息/失败重试/引用/重生成——本轮未逐项走
 - A17 朗读听感、B6 TTS MiMo 三种模型——需要语音渠道 Key

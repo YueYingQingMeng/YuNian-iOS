@@ -1204,6 +1204,8 @@ fn ureq_post_stream(
     let mut full_text = String::new();
     let mut reasoning_content = String::new();
     let mut finish_reason = "stop".to_string();
+    // 流式用量：OpenAI 常单独发一帧（choices 为空）携带 usage。
+    let mut usage: Option<Value> = None;
     // 流式工具调用增量（OpenAI 兼容：delta.tool_calls[i] 的 name/arguments 分片到达）
     let mut tool_calls: Vec<StreamToolCallAcc> = Vec::new();
     for line in reader.lines() {
@@ -1215,6 +1217,7 @@ fn ureq_post_stream(
             &mut finish_reason,
             Some(sink),
             &mut tool_calls,
+            &mut usage,
         )? {
             break;
         }
@@ -1235,6 +1238,8 @@ fn ureq_post_stream(
         "reasoning_content": reasoning_content,
         "tool_calls": tool_calls_json,
         "finish_reason": finish_reason,
+        // 让 `agent.rs` 能产出 usage 事件（见 handle_sse_line 里的注释）
+        "usage": usage.unwrap_or(Value::Null),
     })
     .to_string())
 }
@@ -1262,6 +1267,7 @@ fn handle_sse_line(
     finish_reason: &mut String,
     sink: Option<&dyn StreamSink>,
     tool_calls: &mut Vec<StreamToolCallAcc>,
+    usage: &mut Option<Value>,
 ) -> Result<bool, String> {
     let trimmed = line.trim();
     if trimmed.is_empty() {
@@ -1288,6 +1294,18 @@ fn handle_sse_line(
             sink.on_error(msg.clone());
         }
         return Err(msg);
+    }
+    // ── 用量 ──
+    // ⚠️ 2026-12-03（E4 端到端验证暴露）：此前流式路径**完全丢弃 usage** ——
+    // OpenAI 在 `stream_options.include_usage` 下会单独发一帧
+    // `{"choices":[],"usage":{...}}`，不取它，`agent.rs` 就不会产出 usage 事件，
+    // 聊天恒走流式 → `token_usage` 表**永远为空**。
+    // 非流式路径的同类问题修过（agent.rs 的注释写着"真机实测 0 行"），
+    // 但流式这条漏了。
+    if let Some(u) = chunk.get("usage") {
+        if !u.is_null() {
+            *usage = Some(u.clone());
+        }
     }
     let choice = chunk
         .get("choices")
@@ -1835,6 +1853,7 @@ mod tests {
         let mut reasoning = String::new();
         let mut reason = "stop".to_string();
         let mut tcs: Vec<StreamToolCallAcc> = Vec::new();
+        let mut usage: Option<Value> = None;
         let lines = [
             r#"data: {"choices":[{"delta":{"content":"你"}}]}"#,
             r#"data: {"choices":[{"delta":{"content":"好"}}]}"#,
@@ -1849,7 +1868,7 @@ mod tests {
             if stop {
                 break;
             }
-            if handle_sse_line(line, &mut full, &mut reasoning, &mut reason, Some(&sink), &mut tcs).unwrap() {
+            if handle_sse_line(line, &mut full, &mut reasoning, &mut reason, Some(&sink), &mut tcs, &mut usage).unwrap() {
                 stop = true;
             }
         }
@@ -1867,6 +1886,7 @@ mod tests {
         let mut reasoning = String::new();
         let mut reason = "stop".to_string();
         let mut tcs: Vec<StreamToolCallAcc> = Vec::new();
+        let mut usage: Option<Value> = None;
         // 空行 / 注释行 / event 行 / 非法 JSON 全部跳过且不报错
         for line in [
             "",
@@ -1875,7 +1895,7 @@ mod tests {
             "event: message",
             "data: 不是json{{",
         ] {
-            assert!(!handle_sse_line(line, &mut full, &mut reasoning, &mut reason, Some(&sink), &mut tcs).unwrap());
+            assert!(!handle_sse_line(line, &mut full, &mut reasoning, &mut reason, Some(&sink), &mut tcs, &mut usage).unwrap());
         }
         assert!(full.is_empty());
         assert!(sink.errors.lock().unwrap().is_empty());
@@ -1888,6 +1908,7 @@ mod tests {
         let mut reasoning = String::new();
         let mut reason = "stop".to_string();
         let mut tcs: Vec<StreamToolCallAcc> = Vec::new();
+        let mut usage: Option<Value> = None;
         let err = handle_sse_line(
             r#"data: {"error":{"message":"rate limit exceeded"}}"#,
             &mut full,
@@ -1895,11 +1916,39 @@ mod tests {
             &mut reason,
             Some(&sink),
             &mut tcs,
+            &mut usage,
         )
         .unwrap_err();
         assert!(err.contains("rate limit"));
         assert_eq!(sink.errors.lock().unwrap().join(","), "rate limit exceeded");
         assert!(full.is_empty());
+    }
+
+    #[test]
+    fn sse_captures_usage_frame() {
+        // OpenAI 标准：usage 单独一帧（choices 为空）。
+        // 不取它，聊天恒走流式 → token_usage 表永远为空。
+        let sink = collecting_sink();
+        let mut full = String::new();
+        let mut reasoning = String::new();
+        let mut reason = "stop".to_string();
+        let mut tcs: Vec<StreamToolCallAcc> = Vec::new();
+        let mut usage: Option<Value> = None;
+        let lines = [
+            r#"data: {"choices":[{"delta":{"content":"hi"}}]}"#,
+            r#"data: {"choices":[{"delta":{},"finish_reason":"stop"}]}"#,
+            r#"data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":7,"total_tokens":19}}"#,
+            "data: [DONE]",
+        ];
+        for line in lines {
+            if handle_sse_line(line, &mut full, &mut reasoning, &mut reason, Some(&sink), &mut tcs, &mut usage).unwrap() {
+                break;
+            }
+        }
+        let u = usage.expect("应捕获 usage 帧");
+        assert_eq!(u["prompt_tokens"], 12);
+        assert_eq!(u["completion_tokens"], 7);
+        assert_eq!(u["total_tokens"], 19);
     }
 
     #[test]
@@ -1909,13 +1958,14 @@ mod tests {
         let mut reasoning = String::new();
         let mut reason = "stop".to_string();
         let mut tcs: Vec<StreamToolCallAcc> = Vec::new();
+        let mut usage: Option<Value> = None;
         let lines = [
             r#"data: {"choices":[{"delta":{"content":"hi"}}]}"#,
             r#"data: {"choices":[{"delta":{},"finish_reason":"length"}]}"#,
             "data: [DONE]",
         ];
         for line in lines {
-            if handle_sse_line(line, &mut full, &mut reasoning, &mut reason, Some(&sink), &mut tcs).unwrap() {
+            if handle_sse_line(line, &mut full, &mut reasoning, &mut reason, Some(&sink), &mut tcs, &mut usage).unwrap() {
                 break;
             }
         }
@@ -1931,6 +1981,7 @@ mod tests {
         let mut reasoning = String::new();
         let mut reason = "stop".to_string();
         let mut tcs: Vec<StreamToolCallAcc> = Vec::new();
+        let mut usage: Option<Value> = None;
         let lines = [
             r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_abc","type":"function","function":{"name":"emit_segmented","arguments":"{\"text\":\"从前"}}]}}]}"#,
             r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"有一只小刺猬\"}"}}]}}]}"#,
@@ -1942,7 +1993,7 @@ mod tests {
             if stop {
                 break;
             }
-            if handle_sse_line(line, &mut full, &mut reasoning, &mut reason, Some(&sink), &mut tcs).unwrap() {
+            if handle_sse_line(line, &mut full, &mut reasoning, &mut reason, Some(&sink), &mut tcs, &mut usage).unwrap() {
                 stop = true;
             }
         }
@@ -1962,6 +2013,7 @@ mod tests {
         let mut reasoning = String::new();
         let mut reason = "stop".to_string();
         let mut tcs: Vec<StreamToolCallAcc> = Vec::new();
+        let mut usage: Option<Value> = None;
         // 两个并行工具调用：index 0 = emit_bubble，index 1 = send_sticker
         let lines = [
             r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"emit_bubble","arguments":"{\"text\":\"嗨\"}"}}]}}]}"#,
@@ -1974,7 +2026,7 @@ mod tests {
             if stop {
                 break;
             }
-            if handle_sse_line(line, &mut full, &mut reasoning, &mut reason, Some(&sink), &mut tcs).unwrap() {
+            if handle_sse_line(line, &mut full, &mut reasoning, &mut reason, Some(&sink), &mut tcs, &mut usage).unwrap() {
                 stop = true;
             }
         }
