@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import Security
 import os
 
 /// 设置行：图标 + 标题 + **一句人话解释** + 右侧状态徽标。
@@ -75,7 +76,15 @@ struct MeView: View {
     @Environment(\.colorScheme) private var scheme
 
     @State private var ownerName = ""
+    /// 是否已**成功**读到 Keychain 里已存的称呼（键不存在 = 全新用户，也算成功）。
+    ///
+    /// 读取失败时输入框是空的：此时按回车会走 `setOwnerName("")`，
+    /// 而空串在 `AppEnvironment` 里的语义是**删除**已存称呼。所以没读成功就不写。
     @State private var didLoad = false
+    /// 成功读到的已存称呼，用来判断「输入确实变化」——没变就不重复写 Keychain / 重推 settings。
+    @State private var loadedOwnerName = ""
+    /// 读取失败时的可读说明（显示在个人卡里，不弹窗打断）。
+    @State private var ownerNameNotice: String?
 
     // 检查更新（第 258 轮）
     @State private var isCheckingUpdate = false
@@ -138,6 +147,13 @@ struct MeView: View {
                         .font(.caption)
                         .foregroundStyle(c.textTertiary)
 
+                    if let ownerNameNotice {
+                        Text(ownerNameNotice)
+                            .font(.caption2)
+                            .foregroundStyle(c.warning)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
                     // 状态与版本（原来在自绘页头上）
                     Text(channelReady ? "渠道已就绪 · \(Self.versionText)"
                                       : "还没有可用渠道 —— 先在「模型渠道」里配一条")
@@ -193,7 +209,21 @@ struct MeView: View {
     }
 
     private func saveOwnerName() {
-        environment.setOwnerName(ownerName.trimmingCharacters(in: .whitespacesAndNewlines))
+        let name = ownerName.trimmingCharacters(in: .whitespacesAndNewlines)
+        // ⚠️ 没成功读过已存值就不写：读取失败时输入框是空的，
+        // 回车会调用 `setOwnerName("")`，而空串的语义是**删除**钥匙串里的称呼。
+        guard didLoad else {
+            ownerNameNotice = "尚未读取到已保存的称呼，本次修改未保存。请退出本页重试。"
+            return
+        }
+        // 输入没变（含只多了空白）就不保存：避免每次回车都重写 Keychain、重推 settings。
+        guard name != loadedOwnerName else {
+            ownerNameNotice = nil
+            return
+        }
+        environment.setOwnerName(name)
+        loadedOwnerName = name
+        ownerNameNotice = nil
     }
 
     // MARK: - AI 能力
@@ -646,7 +676,55 @@ struct MeView: View {
 
     private func loadOnce() {
         guard !didLoad else { return }
-        didLoad = true
-        ownerName = KeychainStore.string(for: KeychainStore.Key.ownerName) ?? ""
+        switch readStoredOwnerName() {
+        case let .success(stored):
+            ownerName = stored
+            loadedOwnerName = stored
+            didLoad = true
+            ownerNameNotice = nil
+        case .failure:
+            // 「键不存在」已在读取里映射成成功（空串）；走到这里说明钥匙串读不了。
+            // 保持 didLoad = false，保存入口会拒绝并显示说明。
+            didLoad = false
+            ownerNameNotice = "没能读取已保存的称呼，修改暂不会保存。请退出本页重试。"
+        }
     }
+
+    /// 读取已存的「你的称呼」。
+    ///
+    /// ⚠️ 不用 `KeychainStore.string(for:)`：它把「键不存在」和「读取失败」
+    /// 都折叠成 `nil`。这两种情况在本页必须区别对待 ——
+    /// 前者是全新用户（允许保存新称呼），后者说明钥匙串不可用，
+    /// 此时输入框是空的，按回车会删掉已存称呼。所以直接看
+    /// `SecItemCopyMatching` 的 status 来分三态。
+    ///
+    /// 查询条件与 `KeychainStore.baseQuery` 保持一致（service / account）；
+    /// 那里是 private，且本文件是「称呼」保存的唯一改动点，故在此展开。
+    private func readStoredOwnerName() -> Result<String, Error> {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: Self.keychainService,
+            kSecAttrAccount as String: KeychainStore.Key.ownerName,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        switch status {
+        case errSecSuccess:
+            guard let data = item as? Data,
+                  let text = String(data: data, encoding: .utf8) else {
+                return .failure(KeychainStore.KeychainError.dataCorrupted)
+            }
+            return .success(text)
+        case errSecItemNotFound:
+            // 从没设置过 —— 相当于「已存值为空」，允许保存新称呼。
+            return .success("")
+        default:
+            return .failure(KeychainStore.KeychainError.unexpectedStatus(status))
+        }
+    }
+
+    /// 与 `KeychainStore` 的 service 一致（读取同一条 Keychain 记录）。
+    private static let keychainService = "com.yunian.ai"
 }

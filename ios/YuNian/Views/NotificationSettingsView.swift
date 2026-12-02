@@ -21,15 +21,30 @@ struct NotificationSettingsView: View {
 
     @State private var settings = NotificationSettings()
     @State private var status: UNAuthorizationStatus = .notDetermined
-    @State private var loaded = false
+    /// 是否已**成功**从 `app_meta` 读到设置。
+    ///
+    /// 这个页面没有「保存」按钮（改动即保存），所以未加载完时拨动开关
+    /// 会把 `NotificationSettings()` 的默认值整包写回去 —— 用户关掉的每日提醒
+    /// 会重新打开、改过的文案会变回默认。加载失败时必须锁住开关，而不是静默覆盖。
+    @State private var didLoad = false
+    /// 加载失败的可读说明（显示在列表顶部，不用弹窗打断）。
+    @State private var loadError: String?
 
     var body: some View {
         let c = YNTheme.palette(scheme)
         List {
+            if let loadError {
+                Section {
+                    Label(loadError, systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(c.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
             permissionSection(c)
-            badgeSection
-            replySection
-            dailySection(c)
+            badgeSection.disabled(!didLoad)
+            replySection.disabled(!didLoad)
+            dailySection(c).disabled(!didLoad)
             limitSection(c)
         }
         .listStyle(.insetGrouped)
@@ -38,15 +53,43 @@ struct NotificationSettingsView: View {
         .navigationTitle("通知与提醒")
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            if !loaded {
-                settings = environment.notificationSettings
-                loaded = true
-            }
+            loadSettings()
             status = await AppNotifications.authorizationStatus()
         }
         // 每一处改动都立刻保存 + 生效（不设"保存"按钮：设置类页面多一步就多一次漏保存）
+        // ⚠️ 但只有成功加载后才允许保存 —— 否则写回的是默认值（见 `didLoad`）。
         .onChange(of: settings) { _, next in
+            guard didLoad else { return }
             environment.updateNotificationSettings(next)
+        }
+    }
+
+    /// 读取通知设置。
+    ///
+    /// `NotificationSettings.load` 内部对每个键都用 `try?`：某个键读失败时
+    /// 会**静默回落成默认值**。所以这里先把六个键全部试读一遍，
+    /// 只有都读通（键不存在是正常的首次使用）才认为加载成功；
+    /// 任何一次抛错都锁定开关，宁可不让改，也不拿默认值覆盖真实配置。
+    private func loadSettings() {
+        guard !didLoad else { return }
+        guard let repo = environment.apiConfigs else {
+            loadError = "通知设置暂时无法读取（数据库未就绪），开关已锁定，避免用默认值覆盖已存设置。"
+            return
+        }
+        do {
+            for key in [NotificationSettings.badgeKey,
+                        NotificationSettings.replyDoneKey,
+                        NotificationSettings.dailyEnabledKey,
+                        NotificationSettings.dailyHourKey,
+                        NotificationSettings.dailyMinuteKey,
+                        NotificationSettings.dailyTextKey] {
+                _ = try repo.metaValue(forKey: key)
+            }
+            settings = NotificationSettings.load(from: repo)
+            didLoad = true
+            loadError = nil
+        } catch {
+            loadError = "通知设置读取失败，开关已锁定，避免用默认值覆盖已存设置。请退出本页重试。"
         }
     }
 

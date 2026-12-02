@@ -26,6 +26,13 @@ struct TurnReceiptView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var contextSettings = ContextSettings()
+    /// 是否已**成功**读到上下文选项。
+    ///
+    /// 两个 Stepper 都是改动即保存；未加载成功时 `ContextSettings()` 的默认值
+    /// （100 / 200）会把用户已存的上限覆盖掉。加载成功前锁住，失败时给可读说明。
+    @State private var didLoad = false
+    /// 加载失败的可读说明（显示在「上下文选项」节内）。
+    @State private var loadError: String?
 
     var body: some View {
         let c = YNTheme.palette(scheme)
@@ -50,10 +57,45 @@ struct TurnReceiptView: View {
         .navigationBarTitleDisplayMode(.inline)
         .tint(c.accent)
         .onAppear {
-            if let repo = environment.apiConfigs {
-                contextSettings = ContextSettings.load(from: repo)
-            }
+            loadContextSettings()
         }
+    }
+
+    /// 读取上下文选项。
+    ///
+    /// `ContextSettings.load` 对单键读失败 / 值非法都会静默回落默认值
+    /// （100 / 200）。所以先逐键验证：键不存在是正常的首次使用，
+    /// 存在但解析不了或越界则是坏数据 —— 此时锁住 Stepper，
+    /// 避免下一次拨动把默认值写回去。
+    private func loadContextSettings() {
+        guard let repo = environment.apiConfigs else {
+            didLoad = false
+            loadError = "上下文选项暂时无法读取（数据库未就绪），已锁定，避免用默认值覆盖已存设置。"
+            return
+        }
+        do {
+            let historyRaw = try repo.metaValue(forKey: ContextSettings.historyLimitKey)
+            let workingRaw = try repo.metaValue(forKey: ContextSettings.workingMemoryLimitKey)
+            guard Self.isValidLimit(historyRaw, range: ContextSettings.historyLimitRange),
+                  Self.isValidLimit(workingRaw, range: ContextSettings.workingMemoryLimitRange) else {
+                didLoad = false
+                loadError = "已存的上下文选项无法解析，已锁定，避免覆盖原设置。"
+                return
+            }
+            contextSettings = ContextSettings.load(from: repo)
+            didLoad = true
+            loadError = nil
+        } catch {
+            didLoad = false
+            loadError = "上下文选项读取失败，已锁定，避免用默认值覆盖已存设置。请稍后重试。"
+        }
+    }
+
+    /// `nil`（键不存在）合法；有值则必须是可解析且落在范围内的整数。
+    private static func isValidLimit(_ raw: String?, range: ClosedRange<Int>) -> Bool {
+        guard let raw else { return true }
+        guard let value = Int(raw) else { return false }
+        return range.contains(value)
     }
 
     // MARK: - 概览
@@ -215,6 +257,12 @@ struct TurnReceiptView: View {
 
     private func contextOptionsSection(colors c: YNTheme.Palette) -> some View {
         Section {
+            if let loadError {
+                Label(loadError, systemImage: "exclamationmark.triangle.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(c.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Stepper(value: $contextSettings.historyLimit,
                     in: ContextSettings.historyLimitRange,
                     step: 10) {
@@ -225,6 +273,7 @@ struct TurnReceiptView: View {
                         .foregroundStyle(c.textSecondary)
                 }
             }
+            .disabled(!didLoad)
             Stepper(value: $contextSettings.workingMemoryLimit,
                     in: ContextSettings.workingMemoryLimitRange,
                     step: 20) {
@@ -235,6 +284,7 @@ struct TurnReceiptView: View {
                         .foregroundStyle(c.textSecondary)
                 }
             }
+            .disabled(!didLoad)
         } header: {
             Text("上下文选项")
         } footer: {
@@ -246,6 +296,8 @@ struct TurnReceiptView: View {
             """)
         }
         .onChange(of: contextSettings) { _, newValue in
+            // ⚠️ 未成功加载就保存 = 用默认值（100 / 200）覆盖已存上限。
+            guard didLoad else { return }
             guard let repo = environment.apiConfigs else { return }
             try? newValue.save(to: repo)
         }

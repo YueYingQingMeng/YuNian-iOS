@@ -30,6 +30,12 @@ struct ConversationsView: View {
     /// 置顶数组**最新的排最前** —— 列表的置顶区就按这个顺序排。
     @State private var pinnedIds: [Int64] = []
     @State private var mutedIds: [Int64] = []
+    /// 两个列表是否已**成功**读入（键不存在算成功；读库失败 / 值损坏算失败）。
+    ///
+    /// 写入是「整包替换」：未成功读取时以 `[]` 为基准算新数组，
+    /// 会把用户已有的置顶 / 免打扰全部清掉。所以分别记录、分别锁写。
+    @State private var pinnedLoaded = false
+    @State private var mutedLoaded = false
 
     /// 首屏入场的延迟（错峰）。`reduceMotion` 时调用点会跳过动画。
     private func entryDelay(_ index: Int) -> Double {
@@ -245,10 +251,24 @@ struct ConversationsView: View {
                 return copy
             }
             // 置顶 / 免打扰跟消息数据一起刷：长按改完、从聊天页回来都要是最新状态。
-            // 读失败在 helper 里已当空数组处理，不在这里报错 —— 偏好坏了不该连累列表。
+            // ⚠️ 读失败 / 值损坏时 helper 返回 nil（键不存在才是 []）：此时**保留现有值**
+            // 并锁住写入 —— 偏好坏了不该连累列表，但更不能拿空数组把原设置覆盖掉。
             if let metaRepo {
-                pinnedIds = ConversationFlagsStore.loadPinned(from: metaRepo)
-                mutedIds = ConversationFlagsStore.loadMuted(from: metaRepo)
+                if let pins = ConversationFlagsStore.loadPinned(from: metaRepo) {
+                    pinnedIds = pins
+                    pinnedLoaded = true
+                } else {
+                    pinnedLoaded = false
+                }
+                if let muted = ConversationFlagsStore.loadMuted(from: metaRepo) {
+                    mutedIds = muted
+                    mutedLoaded = true
+                } else {
+                    mutedLoaded = false
+                }
+            } else {
+                pinnedLoaded = false
+                mutedLoaded = false
             }
             loadError = nil
         } catch {
@@ -284,7 +304,15 @@ struct ConversationsView: View {
 
     /// 置顶 / 取消置顶。置顶 id 数组**最新的插最前**，列表的置顶区按它排。
     private func togglePinned(_ row: ConversationRepository.ConvRow) {
-        guard let metaRepo else { return }
+        guard let metaRepo else {
+            notice = "置顶设置暂时不可用，请稍后重试"
+            return
+        }
+        // ⚠️ 没成功读到当前列表就不写：以 [] 为基准算出的新表 = 覆盖原有置顶。
+        guard pinnedLoaded else {
+            notice = "置顶列表未能读取，为避免覆盖原设置，本次操作未保存"
+            return
+        }
         var ids = pinnedIds
         let pinning = !ids.contains(row.companionId)
         do {
@@ -303,7 +331,15 @@ struct ConversationsView: View {
 
     /// 免打扰 / 关闭免打扰。只改列表上的未读显示，不动通知设置（那是另一套）。
     private func toggleMuted(_ row: ConversationRepository.ConvRow) {
-        guard let metaRepo else { return }
+        guard let metaRepo else {
+            notice = "免打扰设置暂时不可用，请稍后重试"
+            return
+        }
+        // 同上：未成功读取时写入会清掉已有免打扰列表。
+        guard mutedLoaded else {
+            notice = "免打扰列表未能读取，为避免覆盖原设置，本次操作未保存"
+            return
+        }
         var ids = mutedIds
         let muting = !ids.contains(row.companionId)
         do {
@@ -456,22 +492,32 @@ private struct ConversationRow: View {
 ///   · `conversation.pinned.ids` —— **有序**，最新的排最前，列表的置顶区按它排；
 ///   · `conversation.muted.ids` —— 顺序无意义，只用来做 contains 判断。
 /// 空 = 没有任何置顶/免打扰，此时**直接删键**（`setMetaValue(nil)` 的语义），
-/// 不写 `"[]"` —— 库里不留"配过又全删"的痕迹。键不存在 / 值解析失败
-/// 一律当空数组：偏好数据坏了不该崩列表。
+/// 不写 `"[]"` —— 库里不留"配过又全删"的痕迹。
+///
+/// ## 读取为什么返回可选值
+/// 键不存在 = 没配置过 → `[]` 是正确值；读库失败 / 值解析失败 → `nil`。
+/// 这两种情况**不能都当空数组**：写入是整包替换，把坏数据当 `[]` 再保存，
+/// 用户原有的置顶/免打扰就被静默清空了（BACKLOG E7）。
 private enum ConversationFlagsStore {
 
     static let pinnedKey = "conversation.pinned.ids"
     static let mutedKey = "conversation.muted.ids"
 
+    /// `save` 发现原值不可解释时抛出：宁可不写，也不要把坏值当默认态删掉。
+    private enum FlagsStoreError: Error {
+        case unreadableExistingValue
+    }
+
     // MARK: - 读
 
     /// 置顶 id，**最近置顶的排最前**（写入时维护这个顺序）。
-    static func loadPinned(from repo: ApiConfigRepository) -> [Int64] {
+    /// 返回 `nil` = 读取/解析失败（不能当作空列表写回）。
+    static func loadPinned(from repo: ApiConfigRepository) -> [Int64]? {
         load(repo, key: pinnedKey)
     }
 
-    /// 免打扰 id（顺序无意义）。
-    static func loadMuted(from repo: ApiConfigRepository) -> [Int64] {
+    /// 免打扰 id（顺序无意义）。`nil` 语义同上。
+    static func loadMuted(from repo: ApiConfigRepository) -> [Int64]? {
         load(repo, key: mutedKey)
     }
 
@@ -487,15 +533,26 @@ private enum ConversationFlagsStore {
 
     // MARK: - 实现
 
-    private static func load(_ repo: ApiConfigRepository, key: String) -> [Int64] {
-        guard let raw = try? repo.metaValue(forKey: key),
-              let data = raw.data(using: .utf8) else { return [] }
-        return (try? JSONDecoder().decode([Int64].self, from: data)) ?? []
+    private static func load(_ repo: ApiConfigRepository, key: String) -> [Int64]? {
+        do {
+            // 键不存在 = 没配置过，空列表是**正确值**（不是失败）。
+            guard let raw = try repo.metaValue(forKey: key) else { return [] }
+            guard let data = raw.data(using: .utf8) else { return nil }
+            return try JSONDecoder().decode([Int64].self, from: data)
+        } catch {
+            // 读库失败 / 值不是合法的 [Int64]：返回 nil，让调用方锁住写入。
+            return nil
+        }
     }
 
     private static func save(_ ids: [Int64], key: String, repo: ApiConfigRepository) throws {
         guard !ids.isEmpty else {
-            // 空集合 = 回到默认态 → 删键（`setMetaValue(nil)` 就是删）
+            // 空集合 = 回到默认态 → 删键（`setMetaValue(nil)` 就是删）。
+            // ⚠️ 只有原值能安全解释（键不存在 / 可解码）时才允许删；
+            // 原值损坏时报错跳过，别把「读不出来」当成「没有」清掉。
+            guard load(repo, key: key) != nil else {
+                throw FlagsStoreError.unreadableExistingValue
+            }
             try repo.setMetaValue(nil, forKey: key)
             return
         }

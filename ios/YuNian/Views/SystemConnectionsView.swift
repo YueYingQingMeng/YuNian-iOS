@@ -33,6 +33,14 @@ struct SystemConnectionsView: View {
     @State private var capabilities: [Capability] = []
     /// 工具可见性 / 写入确认策略（`app_meta`）。
     @State private var toolSettings = ToolSettings()
+    /// 是否已**成功**读到工具设置。
+    ///
+    /// 两个开关都是「拨动即保存」，而 `ToolSettings.load` 对读/解析失败的键
+    /// 会静默回落默认值（可见性全开、写入全确认）。未加载成功就保存 =
+    /// 用默认值覆盖真实开关，所以加载成功前一律锁住。
+    @State private var didLoad = false
+    /// 加载失败的可读说明（显示在工具设置区上方）。
+    @State private var loadError: String?
 
     /// 一类系统能力。
     struct Capability: Identifiable {
@@ -97,6 +105,14 @@ struct SystemConnectionsView: View {
 
             // ── 后两维：模型可见性 / 写入确认（P0 ③）──
             // 上面那一节回答"系统让不让"，这两节回答"模型能不能用 / 要不要问过你"。
+            if let loadError {
+                Section {
+                    Label(loadError, systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(c.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
             toolVisibilitySection
             writeConfirmationSection
         }
@@ -108,10 +124,43 @@ struct SystemConnectionsView: View {
         // 每次进入刷新：用户可能刚从系统设置里改完回来。
         .onAppear {
             capabilities = Self.read()
-            if let repo = environment.apiConfigs {
-                toolSettings = ToolSettings.load(from: repo)
-            }
+            loadToolSettings()
         }
+    }
+
+    /// 读取工具可见性 / 写入确认设置。
+    ///
+    /// 每次进入都重读（用户可能刚在别处改过），但只有**两个键都读通且能解析**
+    /// 才把 `didLoad` 置真：
+    ///   · 键不存在 → 用默认值是正常路径（首次使用）；
+    ///   · 键存在但解不开 → 坏数据，不能当默认值再写回去（会把另一份好数据也覆盖）。
+    private func loadToolSettings() {
+        didLoad = false
+        guard let repo = environment.apiConfigs else {
+            loadError = "工具设置暂时无法读取（数据库未就绪），开关已锁定，避免用默认值覆盖已存设置。"
+            return
+        }
+        do {
+            let hiddenRaw = try repo.metaValue(forKey: ToolSettings.hiddenToolsetsKey)
+            let confirmRaw = try repo.metaValue(forKey: ToolSettings.confirmToolsKey)
+            guard Self.isValidSetValue(hiddenRaw), Self.isValidSetValue(confirmRaw) else {
+                loadError = "已存的工具设置无法解析，开关已锁定，避免覆盖原设置。"
+                return
+            }
+            toolSettings = ToolSettings.load(from: repo)
+            didLoad = true
+            loadError = nil
+        } catch {
+            loadError = "工具设置读取失败，开关已锁定，避免用默认值覆盖已存设置。请稍后重试。"
+        }
+    }
+
+    /// `app_meta` 里的 `[String]` JSON 是否可安全解释。
+    /// `nil`（键不存在）是合法的默认态；有值但解不成 `[String]` 视为坏数据。
+    private static func isValidSetValue(_ raw: String?) -> Bool {
+        guard let raw else { return true }
+        guard let data = raw.data(using: .utf8) else { return false }
+        return (try? JSONSerialization.jsonObject(with: data)) is [String]
     }
 
     // MARK: - 模型可见性（P0 ③ 第二维）
@@ -146,6 +195,7 @@ struct SystemConnectionsView: View {
                         }
                     }
                     .tint(c.accent)
+                    .disabled(!didLoad)
                 }
             }
         } header: {
@@ -189,6 +239,7 @@ struct SystemConnectionsView: View {
                         }
                     }
                     .tint(c.accent)
+                    .disabled(!didLoad)
                 }
             }
         } header: {
@@ -204,6 +255,11 @@ struct SystemConnectionsView: View {
         Binding(
             get: { !toolSettings.hiddenToolsets.contains(toolset) },
             set: { visible in
+                // 未成功加载时 toolSettings 是默认值，写回去就是覆盖真实开关。
+                guard didLoad else {
+                    loadError = "工具设置尚未加载完成，本次修改未保存。"
+                    return
+                }
                 if visible {
                     toolSettings.hiddenToolsets.remove(toolset)
                 } else {
@@ -218,6 +274,10 @@ struct SystemConnectionsView: View {
         Binding(
             get: { toolSettings.confirmTools.contains(toolName) },
             set: { needsConfirm in
+                guard didLoad else {
+                    loadError = "工具设置尚未加载完成，本次修改未保存。"
+                    return
+                }
                 if needsConfirm {
                     toolSettings.confirmTools.insert(toolName)
                 } else {
@@ -229,6 +289,8 @@ struct SystemConnectionsView: View {
     }
 
     private func saveToolSettings() {
+        // 双保险：绑定 setter 已挡住未加载时的写入，这里再挡一次。
+        guard didLoad else { return }
         guard let repo = environment.apiConfigs else { return }
         try? toolSettings.save(to: repo)
     }
