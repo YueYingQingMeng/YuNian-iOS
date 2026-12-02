@@ -136,6 +136,15 @@ enum KeychainStore {
         /// 按配置存放 API Key 的键名前缀。
         static let apiKeyPrefix = "api_key_"
 
+        /// **本机自动备份**用的随机口令（第 258 轮，BACKLOG B9）。
+        ///
+        /// 自动备份不能每次让用户输入口令，所以首次使用时生成 32 字节随机数
+        /// 存进钥匙串，之后的自动备份都用它加密。
+        /// ⚠️ 语义如实写在界面上：这些文件**只在本机可恢复** ——
+        /// 重装/换机后钥匙串里的口令没了，文件就解不开。
+        /// 要带走的备份仍走用户自设口令的手动导出。
+        static let autoBackupPassphrase = "auto_backup_passphrase"
+
         /// 某条 `api_configs` 行的 API Key 槽名。
         ///
         /// 用 `id` 而不是 `provider` 作后缀：同一个 provider 可以有多行

@@ -77,6 +77,7 @@ EXTERNAL_ALLOWLIST = {
     "CGColorSpaceCreateDeviceRGB", "CGContext", "CGGradient",
     "CGImageAlphaInfo", "UIGraphicsImageRenderer", "UIGraphicsImageRendererFormat",
     "UIFont", "UIColor", "NSMutableParagraphStyle",
+    "ByteCountFormatter", "SecRandomCopyBytes",
     # PhotosUI（相册多选）
     # ⚠️ 第 115 轮：PHPicker* 加入白名单。
     # 表情导入需要相册选择器，对应 Android 的 SAF/相册入口

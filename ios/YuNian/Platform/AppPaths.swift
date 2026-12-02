@@ -72,6 +72,17 @@ enum AppPaths {
         return dir
     }
 
+    /// 本机自动备份目录（BACKLOG B9）。
+    ///
+    /// 与用户手动导出的文件分开：这些是**设备本地**的滚动备份
+    /// （用钥匙串里的随机口令加密，重装后不可解密），
+    /// 不参与「导出到文件」的流程，也不该被用户误当成可带走的备份。
+    static func autoBackupDirectory() throws -> URL {
+        let dir = try applicationSupport().appendingPathComponent("auto_backup", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
     /// 音色复刻（MiMo voiceclone）的参考音频样本目录。
     ///
     /// ## 为什么放磁盘而不是 app_meta

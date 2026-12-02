@@ -67,6 +67,13 @@ struct BackupView: View {
     /// 上一次选的文件：失败后可以直接重试，不用再挑一次文件。
     @State private var lastImportURL: URL?
 
+    // ── 本机自动备份（B9）─────────────────────────────────────
+    @State private var autoBackups: [AutoBackupService.Entry] = []
+    @State private var autoBackupBusy = false
+    @State private var autoBackupNotice: String?
+    @State private var pendingAutoRestore: AutoBackupService.Entry?
+    @State private var showAutoRestoreConfirm = false
+
     var body: some View {
         let c = YNTheme.palette(scheme)
 
@@ -74,8 +81,10 @@ struct BackupView: View {
             exportSection
             importSection
             restoreSection
+            autoBackupSection
             statusSection
         }
+        .onAppear { reloadAutoBackups() }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(YNCanvas())
@@ -214,6 +223,171 @@ struct BackupView: View {
             Text("恢复")
         } footer: {
             Text("恢复与导入不同：会**先清空**本机的伴侣、聊天与记忆，再写入备份里的内容。当前数据会被覆盖且**无法撤销** —— 动手前建议先导出一份新备份。")
+        }
+    }
+
+    // MARK: - 本机自动备份（B9）
+
+    /// 自动备份的可见面：上次时间、立即备份、本机备份列表与恢复入口。
+    ///
+    /// 语义必须说清：iOS 不能后台常驻，所以"自动"= 打开 App 时补做。
+    /// 文件用钥匙串随机口令加密，**只在本机可恢复**。
+    private var autoBackupSection: some View {
+        let c = YNTheme.palette(scheme)
+        let repo = environment.apiConfigs
+        let last = repo.flatMap { AutoBackupService.lastBackupDate(repo: $0) }
+        let error = repo.flatMap { AutoBackupService.lastError(repo: $0) }
+
+        return Section {
+            LabeledContent("上次自动备份",
+                           value: last.map(Self.autoBackupTimeText) ?? "还没有")
+            if let error, !error.isEmpty {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(c.warning)
+            }
+            Button {
+                runAutoBackupNow()
+            } label: {
+                HStack {
+                    if autoBackupBusy { ProgressView().controlSize(.small) }
+                    Label(autoBackupBusy ? "正在备份…" : "立即备份一次",
+                          systemImage: "clock.arrow.circlepath")
+                    Spacer()
+                }
+            }
+            .disabled(autoBackupBusy || environment.database == nil)
+
+            ForEach(autoBackups) { entry in
+                Button {
+                    pendingAutoRestore = entry
+                    showAutoRestoreConfirm = true
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(Self.autoBackupTimeText(entry.date))
+                                .font(.subheadline)
+                            Text(Self.autoBackupSizeText(entry.bytes))
+                                .font(.caption)
+                                .foregroundStyle(c.textSecondary)
+                        }
+                        Spacer()
+                        Text("恢复")
+                            .font(.subheadline)
+                            .foregroundStyle(c.accent)
+                    }
+                }
+            }
+            .onDelete { indexSet in
+                for index in indexSet where index < autoBackups.count {
+                    AutoBackupService.delete(autoBackups[index])
+                }
+                reloadAutoBackups()
+            }
+
+            if autoBackups.isEmpty {
+                Text("还没有本机自动备份。打开 App 时会按间隔自动补做（默认 24 小时）。")
+                    .font(.caption)
+                    .foregroundStyle(c.textSecondary)
+            }
+            if let autoBackupNotice {
+                Text(autoBackupNotice)
+                    .font(.caption)
+                    .foregroundStyle(c.textSecondary)
+            }
+        } header: {
+            Text("本机自动备份")
+        } footer: {
+            Text("""
+            自动备份在**打开 App 时补做**（iOS 不能后台常驻，别指望「每天零点准时跑」）：距上次成功超过 24 小时才做一次，保留最近 3 份。
+            这些文件用本机钥匙串里的随机口令加密 —— **只在这台设备上能恢复**；重装或换机后口令丢失，文件就解不开了。要带走的备份请用上面的「导出加密备份」。
+            """)
+        }
+        // 确认弹窗挂在 Section 上（与根部的「从文件恢复」不是一个锚点） ——
+        // 同一视图挂多个弹层的坑在 `ChatView` 的注释里记过，这里刻意分开。
+        .confirmationDialog(
+            "用这份本机自动备份覆盖当前数据？",
+            isPresented: $showAutoRestoreConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("覆盖当前数据并恢复", role: .destructive) { runAutoRestore() }
+            Button("取消", role: .cancel) { pendingAutoRestore = nil }
+        } message: {
+            Text("当前数据会被覆盖且无法撤销。")
+        }
+    }
+
+    private static func autoBackupTimeText(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return formatter.string(from: date)
+    }
+
+    private static func autoBackupSizeText(_ bytes: Int) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+    }
+
+    private func reloadAutoBackups() {
+        autoBackups = AutoBackupService.list()
+    }
+
+    private func runAutoBackupNow() {
+        guard let database = environment.database, let repo = environment.apiConfigs else {
+            autoBackupNotice = "数据库尚未就绪"
+            return
+        }
+        autoBackupBusy = true
+        autoBackupNotice = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                let entry = try AutoBackupService.backupNow(database: database, repo: repo)
+                DispatchQueue.main.async {
+                    autoBackupBusy = false
+                    autoBackupNotice = "已备份：\(Self.autoBackupTimeText(entry.date))（\(Self.autoBackupSizeText(entry.bytes))）"
+                    reloadAutoBackups()
+                }
+            } catch {
+                let message = (error as? AutoBackupService.AutoBackupError)?.description
+                    ?? error.localizedDescription
+                DispatchQueue.main.async {
+                    autoBackupBusy = false
+                    autoBackupNotice = "备份失败：\(message)"
+                }
+            }
+        }
+    }
+
+    private func runAutoRestore() {
+        guard let entry = pendingAutoRestore,
+              let database = environment.database else { return }
+        pendingAutoRestore = nil
+        busy = true
+        report = nil
+        stage = "正在从本机自动备份恢复…（失败会整体回滚）"
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                let outcome = try AutoBackupService.restore(entry: entry, database: database)
+                DispatchQueue.main.async {
+                    busy = false
+                    stage = nil
+                    report = BackupReport.Report(
+                        ok: true,
+                        title: "恢复完成：\(outcome.totalRestored) 条",
+                        lines: BackupReport.sectionLines(outcome.restoredSections)
+                            + [BackupReport.Line(label: "清除旧数据",
+                                                 value: "\(outcome.wipedRows) 行")],
+                        hint: "数据已按本机自动备份覆盖。"
+                    )
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    busy = false
+                    stage = nil
+                    report = BackupReport.failure(
+                        "恢复未完成：\(Self.restoreFailureText(error)) —— 当前数据保持原样（失败已整体回滚）"
+                    )
+                }
+            }
         }
     }
 

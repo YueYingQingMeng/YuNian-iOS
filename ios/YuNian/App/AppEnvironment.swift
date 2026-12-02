@@ -275,6 +275,16 @@ final class AppEnvironment: ObservableObject {
             refreshCredentialsSummary()
             AppPaths.excludeDiagnosticsFromBackup()
 
+            // 本机自动备份（B9）：打开 App 时补做 —— iOS 没有可靠的后台定时，
+            // 语义必须如实：距上次成功不足间隔就跳过，不是"后台每天跑"。
+            // 放 detached 队列：全表序列化 + PBKDF2 + AES 不该阻塞首屏。
+            if let repo = self.apiConfigs {
+                let db = database
+                Task.detached(priority: .utility) {
+                    AutoBackupService.runIfDue(database: db, repo: repo)
+                }
+            }
+
             log.info("启动完成：schema v\(YuNianSchema.version) / FTS \(database.resolvedFTSVersion, privacy: .public) / 硬件签名 \(SecureEnclaveSigner.isHardwareBacked)")
         } catch {
             let description = (error as? YuNianDatabase.BootstrapError)?.description
