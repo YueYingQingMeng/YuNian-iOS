@@ -72,6 +72,11 @@ EXTERNAL_ALLOWLIST = {
     "DynamicIsland", "DynamicIslandExpandedRegion", "DynamicIslandExpandedRegionPosition",
     "WidgetBundle", "WidgetConfiguration", "Widget", "WidgetKit",
     "ControlWidget",
+    # CoreGraphics / UIKit（角色卡 PNG 导出，第 258 轮）
+    # `CharacterCardExporter` 要自绘 512×768 卡片图并从中取 RGB 字节。
+    "CGColorSpaceCreateDeviceRGB", "CGContext", "CGGradient",
+    "CGImageAlphaInfo", "UIGraphicsImageRenderer", "UIGraphicsImageRendererFormat",
+    "UIFont", "UIColor", "NSMutableParagraphStyle",
     # PhotosUI（相册多选）
     # ⚠️ 第 115 轮：PHPicker* 加入白名单。
     # 表情导入需要相册选择器，对应 Android 的 SAF/相册入口

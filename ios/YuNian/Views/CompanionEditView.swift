@@ -4,19 +4,22 @@ import UniformTypeIdentifiers
 /// 角色卡 JSON 的文件容器（走系统 `.fileExporter`，与 `BackupDocument` 同一套做法：
 /// 让用户自己决定存到"文件"App 的哪里，而不是我们替他决定路径）。
 struct CharacterCardDocument: FileDocument {
-    static var readableContentTypes: [UTType] { [.json] }
+    static var readableContentTypes: [UTType] { [.json, .png] }
 
-    var text: String
+    /// 实际字节。JSON 导出时是 UTF-8 文本，PNG 导出时是整张图片
+    /// —— 两者走**同一个** `.fileExporter`（这个视图已经有一个导出器，
+    /// 再挂第二个会踩「一个视图只能有可靠呈现锚点」的老坑）。
+    var data: Data
 
-    init(text: String) { self.text = text }
+    init(text: String) { self.data = Data(text.utf8) }
+    init(data: Data) { self.data = data }
 
     init(configuration: ReadConfiguration) throws {
-        let data = configuration.file.regularFileContents ?? Data()
-        text = String(data: data, encoding: .utf8) ?? ""
+        data = configuration.file.regularFileContents ?? Data()
     }
 
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        FileWrapper(regularFileWithContents: Data(text.utf8))
+        FileWrapper(regularFileWithContents: data)
     }
 }
 
@@ -64,6 +67,9 @@ struct CompanionEditView: View {
     @State private var exportDocument: CharacterCardDocument?
     @State private var showExporter = false
     @State private var exportNotice: String?
+    /// 当前导出的是 PNG（第 258 轮）。同一个 fileExporter 按格式切换
+    /// contentType 与文件名 —— 不挂第二个导出器。
+    @State private var exportIsPNG = false
 
     private var isNew: Bool { companion == nil }
 
@@ -161,11 +167,13 @@ struct CompanionEditView: View {
         .fileExporter(
             isPresented: $showExporter,
             document: exportDocument,
-            contentType: .json,
-            defaultFilename: exportFileName
+            contentType: exportIsPNG ? .png : .json,
+            defaultFilename: exportIsPNG ? exportFileName + ".png" : exportFileName
         ) { result in
             if case .failure = result {
                 exportNotice = "导出失败（系统文件选择器返回错误）"
+            } else if exportIsPNG {
+                exportNotice = "已导出 \(exportFileName).png —— 角色卡 JSON 内嵌在 tEXt/chara，SillyTavern 可直接导入。"
             } else {
                 exportNotice = "已导出 \(exportFileName).json —— 可直接导入 SillyTavern 或本 App 的「导入角色卡」。"
             }
@@ -194,10 +202,25 @@ struct CompanionEditView: View {
                 Label("复制 JSON", systemImage: "doc.on.doc")
             }
             Button {
+                exportIsPNG = false
                 exportDocument = CharacterCardDocument(text: result.json)
                 showExporter = true
             } label: {
                 Label("导出 .json 文件", systemImage: "square.and.arrow.up")
+            }
+            Button {
+                guard let companion, let database = environment.database else { return }
+                guard let png = CharacterCardExporter.exportPNG(
+                    companion: companion, database: database
+                ) else {
+                    exportNotice = "PNG 生成失败（图片渲染或压缩出错）"
+                    return
+                }
+                exportIsPNG = true
+                exportDocument = CharacterCardDocument(data: png.data)
+                showExporter = true
+            } label: {
+                Label("导出 .png 角色卡", systemImage: "photo")
             }
             if let exportNotice {
                 Text(exportNotice).font(.caption).foregroundStyle(c.textSecondary)
@@ -206,14 +229,13 @@ struct CompanionEditView: View {
             Text("导出角色卡")
         } footer: {
             Text("""
-            导出的是 Tavern V2 JSON —— 能被 SillyTavern 直接导入，也能被本 App 的
+            导出的是 Tavern V2 —— 能被 SillyTavern 直接导入，也能被本 App 的
             「导入角色卡」原样吃回来（往返有测试）。
-            ⚠️ 四处已知损失：① **开场白为空**（`companions` 表没有这一列，导入时就没存下来）；
+            .png 是社区常用形态：图片只是壳，角色卡 JSON 内嵌在 `tEXt` 的 `chara` 键里（base64）。
+            ⚠️ 三处已知损失：① **开场白为空**（`companions` 表没有这一列，导入时就没存下来）；
             ② 只嵌入**第一本启用的专属世界书**\(result.ownedBookCount > 1 ? "（这个角色有 \(result.ownedBookCount) 本）" : "")；
             ③ 「说话风格」没有对应的卡片字段 → 会并入 description，**再导入时会落在「背景」里**
-            （不会回到「说话风格」）；
-            ④ 只出 JSON，不出 PNG 内嵌（生成合法 PNG 需要自己实现 CRC32 + IDAT + zlib 包装，
-            没把握产出"别人一定能导入"的文件之前不放那个按钮）。
+            （不会回到「说话风格」）。
             """)
         }
     }
