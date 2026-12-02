@@ -108,9 +108,14 @@ struct TurnReceipt: Equatable {
 
         /// 从用量事件的 JSON 解析一次回执。
         ///
-        /// 键名与 OpenAI 兼容协议一致（Rust 原样把 `usage` 对象序列化出来，
-        /// 见 agent.rs:1294-1301）：`prompt_tokens` / `completion_tokens` / `total_tokens`。
-        /// 缺 `total_tokens` 时按 prompt + completion 兜底。
+        /// Rust 原样把供应商的 `usage` 对象序列化出来（agent.rs:1294-1301），
+        /// 而不同供应商的键名不一样，所以这里两套都要认：
+        /// - OpenAI 兼容：`prompt_tokens` / `completion_tokens` / `total_tokens`
+        ///   （`total_tokens` 可缺，缺时按 prompt + completion 兜底）
+        /// - Anthropic：`input_tokens` / `output_tokens`（`parse_anthropic_response`
+        ///   原样透出，没有 total —— 按和算）
+        ///
+        /// 必需项缺失或非数字 → nil（宁可不显示，也不显示一个编出来的数）。
         static func parse(json: String) -> Usage? {
             guard let data = json.data(using: .utf8),
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -120,9 +125,10 @@ struct TurnReceipt: Equatable {
                 if let n = obj[key] as? Double { return Int(n) }
                 return nil
             }
-            guard let prompt = int("prompt_tokens"), let completion = int("completion_tokens") else {
-                return nil
-            }
+            // OpenAI 键优先；Anthropic 渠道（非流式降级路径）只有 input/output。
+            guard let prompt = int("prompt_tokens") ?? int("input_tokens"),
+                  let completion = int("completion_tokens") ?? int("output_tokens")
+            else { return nil }
             return Usage(promptTokens: prompt,
                          completionTokens: completion,
                          totalTokens: int("total_tokens") ?? (prompt + completion),

@@ -34,10 +34,23 @@ final class TurnReceiptTests: XCTestCase {
         XCTAssertEqual(usage?.totalTokens, 15)
     }
 
+    /// Anthropic 渠道（走非流式降级时）只有 `input_tokens` / `output_tokens`，
+    /// 没有 `total_tokens` —— 此前只认 OpenAI 键，导致 token_usage 恒为空。
+    func testUsageParsesAnthropicKeys() {
+        let usage = TurnReceipt.Usage.parse(
+            json: #"{"input_tokens":120,"output_tokens":30}"#)
+        XCTAssertEqual(usage?.promptTokens, 120)
+        XCTAssertEqual(usage?.completionTokens, 30)
+        XCTAssertEqual(usage?.totalTokens, 150, "Anthropic 无 total，按输入+输出兜底")
+        XCTAssertEqual(usage?.requests, 1)
+    }
+
     /// 缺关键字段 / 非数字 → nil（宁可不显示，也不显示一个编出来的数）。
     func testUsageRejectsIncompleteOrInvalid() {
         XCTAssertNil(TurnReceipt.Usage.parse(json: #"{"completion_tokens":5}"#))
         XCTAssertNil(TurnReceipt.Usage.parse(json: #"{"prompt_tokens":5}"#))
+        XCTAssertNil(TurnReceipt.Usage.parse(json: #"{"input_tokens":5}"#))
+        XCTAssertNil(TurnReceipt.Usage.parse(json: #"{"output_tokens":5}"#))
         XCTAssertNil(TurnReceipt.Usage.parse(json: #"{"prompt_tokens":"很多","completion_tokens":5}"#))
         XCTAssertNil(TurnReceipt.Usage.parse(json: "not json"))
         XCTAssertNil(TurnReceipt.Usage.parse(json: ""))
@@ -55,6 +68,20 @@ final class TurnReceiptTests: XCTestCase {
         XCTAssertEqual(usage?.completionTokens, 30)
         XCTAssertEqual(usage?.totalTokens, 330)
         XCTAssertEqual(usage?.requests, 2, "两次请求要如实计两次")
+    }
+
+    /// 两套键混在同一回合的多轮里：各自解析后仍要相加（供应商切换/降级都可能发生）。
+    func testUsageSumsMixedProviderKeysAcrossRounds() {
+        let events = [
+            AgentEvent(kind: "usage", text: #"{"prompt_tokens":100,"completion_tokens":10,"total_tokens":110}"#, extra: ""),
+            AgentEvent(kind: "usage", text: #"{"input_tokens":200,"output_tokens":20}"#, extra: ""),
+            AgentEvent(kind: "text", text: "忽略我", extra: ""),
+        ]
+        let usage = TurnReceipt.Usage.parseAll(events: events)
+        XCTAssertEqual(usage?.promptTokens, 300)
+        XCTAssertEqual(usage?.completionTokens, 30)
+        XCTAssertEqual(usage?.totalTokens, 330)
+        XCTAssertEqual(usage?.requests, 2, "两轮请求都要如实计数")
     }
 
     /// 坏的那条事件被跳过，好的仍然算进去（一条脏数据不该让整轮无用量）。

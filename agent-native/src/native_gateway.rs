@@ -572,6 +572,11 @@ impl NativeGateway {
             "messages": effective_msgs,
             "stream": stream,
         });
+        // OpenAI/Azure 等规范实现只在显式要求时才在流末尾发 usage 帧；
+        // 不带此选项时 token_usage 恒为 0 行。
+        if stream {
+            body["stream_options"] = json!({"include_usage": true});
+        }
         let safe_temp = cfg.temperature.clamp(0.1, 1.5);
         body["temperature"] = json!(safe_temp);
         let max_tokens = cfg.max_tokens.unwrap_or(800);
@@ -2569,6 +2574,50 @@ mod tests {
         assert_eq!(content[1]["type"], "image_url");
         let url = content[1]["image_url"]["url"].as_str().unwrap();
         assert!(url.starts_with("data:image/png;base64,aGVsbG8="));
+    }
+
+    /// 流式请求必须显式要求 usage 帧（OpenAI/Azure 默认不返回），
+    /// 否则 token_usage 恒为 0 行；非流式请求不得出现该键。
+    #[test]
+    fn build_openai_body_stream_requests_usage() {
+        let gw = NativeGateway::new(testutil::global_config(""));
+        let row = ApiConfigRow {
+            provider: "OPENAI".into(),
+            api_key: "sk-1".into(),
+            extra_api_keys: String::new(),
+            base_url: "https://api.openai.com/v1".into(),
+            model: "gpt-4o-mini".into(),
+            temperature: 0.7,
+            max_tokens: None,
+            format_hint: String::new(),
+        };
+        let request = crate::agent::AgentTurnRequest {
+            group_id: None,
+            history_json: r#"[{"role":"user","content":"在吗"}]"#.to_string(),
+            tools: vec![],
+            max_rounds: 1,
+            tool_choice: "auto".to_string(),
+            sticker_probability: 0,
+            image: None,
+            system_prompt: None,
+            companion_name_map_json: None,
+        };
+        let messages = json!([{"role": "user", "content": "在吗"}]);
+        let args = messages.as_array().unwrap();
+
+        let streaming = gw.build_openai_body(&row, args, &json!([]), "auto", &request, true);
+        assert_eq!(streaming["stream"], true, "{streaming}");
+        assert_eq!(
+            streaming["stream_options"]["include_usage"], true,
+            "流式 body 缺少 stream_options.include_usage: {streaming}"
+        );
+
+        let non_streaming = gw.build_openai_body(&row, args, &json!([]), "auto", &request, false);
+        assert_eq!(non_streaming["stream"], false, "{non_streaming}");
+        assert!(
+            non_streaming.get("stream_options").is_none(),
+            "非流式 body 不应出现 stream_options: {non_streaming}"
+        );
     }
 
     #[test]
