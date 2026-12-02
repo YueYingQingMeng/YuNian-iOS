@@ -156,3 +156,7 @@ ios/_apple-docs/text2/
 ios/_apple-docs/text3/
 ios/_apple-docs/_fetch*.py
 ios/_apple-docs/extract*.py
+
+# 本地迁移交接材料（不属于代码仓库）
+/MIGRATION-PROMPT.md
+/README-MIGRATION.md

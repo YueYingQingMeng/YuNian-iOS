@@ -1,0 +1,38 @@
+# 统一行尾为 LF。
+#
+# 为什么需要：本项目此前在 Windows + WSL 上开发，迁移包里的文件被批量转成了 CRLF。
+# 后果不是"看起来难看"，而是**真故障**：
+#   · `scripts/build_agent_ios.sh` 的 `bash -n` 直接失败（`$'do\r'` 语法错误），
+#     关卡「build_agent_ios.sh 语法」因此挂掉；
+#   · 80 个文件在 `git status` 里显示为已修改，真正的改动被淹没。
+#
+# 这里只约束**文本文件**；二进制（png / xcframework / sqlite）不受影响。
+# 注意：`core/` 与 `feature/` 是 Android 侧代码，仍有少量 Kotlin 文件保留 CRLF，
+# 那是上游历史，不在本项目改动范围内 —— 所以不写 `* text=auto` 全局规则，
+# 而是显式列出本仓库自己维护的文件类型。
+*.sh        text eol=lf
+*.py        text eol=lf
+*.swift     text eol=lf
+*.rs        text eol=lf
+*.toml      text eol=lf
+*.yml       text eol=lf
+*.yaml      text eol=lf
+*.md        text eol=lf
+*.json      text eol=lf
+*.plist     text eol=lf
+*.xcconfig  text eol=lf
+.gitignore  text eol=lf
+.gitattributes text eol=lf
+
+# 二进制：明确标记，避免 git 试图做行尾转换或 diff
+*.png       binary
+*.jpg       binary
+*.jpeg      binary
+*.heic      binary
+*.mov       binary
+*.mp4       binary
+*.a         binary
+*.dylib     binary
+*.xcframework/** binary
+*.sqlite    binary
+*.lybk      binary

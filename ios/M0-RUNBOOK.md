@@ -68,7 +68,29 @@ xcodebuild build \
 
 **预期**：`** BUILD SUCCEEDED **`
 
-**这是最可能暴露问题的一步**，且**我完全无法预判** —— 7,000 行 Swift 从未编译过。
+> ### ✅ 2026-12-02 Mac 实跑结果（第一次在真 Mac 上跑通，供后续对照）
+>
+> | 步骤 | 结果 |
+> |---|---|
+> | `build_agent_ios.sh` | 退出码 0；Rust 208 测试全过；绑定与双切片 xcframework 均产出 |
+> | `xcodegen generate` | 成功（一条无害警告：`Unknown key "optional" in targets.YuNian.dependencies[1]`） |
+> | 模拟器 `xcodebuild build` | `** BUILD SUCCEEDED **` |
+> | 真机（`-sdk iphoneos`，不签名） | `** BUILD SUCCEEDED **`；产物 `LC_BUILD_VERSION` = `minos 17.0 / sdk 27.2`（符合 `APPLE-DESIGN-CONSTRAINTS.md` §0.4） |
+> | `xcodebuild test` | 572 个测试，0 失败 |
+> | 模拟器启动 | 安装 + 启动成功，首屏正常渲染 |
+>
+> **迁移时遇到并已修掉的两处问题**（不是代码缺陷）：
+> 1. **CRLF**：Windows 留下的换行符让 `scripts/build_agent_ios.sh` 的 `bash -n` 失败（关卡 34 挂 1）。已把可编辑树统一为 LF；`core/`、`feature/`（Android 侧，只读）保持原样。
+> 2. **模拟器架构**：xcframework 只有 arm64 切片，Xcode 在 `generic/platform=iOS Simulator` 下默认同时编 x86_64 → 链接期报 `Ld ... normal x86_64 ... failed`。已在 `project.yml` 的 `settings.base` 固化 `ARCHS: arm64` + `ONLY_ACTIVE_ARCH: YES`。
+>
+> **另外发现一个真实逻辑 bug**（与本机环境无关，已修）：
+> `ToolTrim.Decision.reason` 先判 `droppedToolsets.isEmpty`，导致「命中关键词所以保留」那一句永远走不到。
+> 真机上用户会看到「这一轮没有可裁的工具组」，而不是「因为提到『几点』所以保留设备工具」。
+> 已调整判定顺序，`ToolTrimTests` 12 项全过。
+>
+> **环境注意**：Xcode 27 默认**不带** iOS Simulator runtime，需先
+> `xcodebuild -downloadPlatform iOS`（约 8.3GB）。下载中途跑测试会报
+> `The iOS 27.2 simulator runtime is not available`，那不是测试失败。
 
 **失败说明什么**（按我看到过的风险排序）：
 

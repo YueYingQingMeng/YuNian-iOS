@@ -30,6 +30,19 @@ settings:
     # 与 Android 侧 Kotlin 2.2.10 / JVM 17 无关，iOS 侧独立；这里只固定我们自己的编译选项
     SWIFT_STRICT_CONCURRENCY: minimal
     ENABLE_USER_SCRIPT_SANDBOXING: NO
+    # ⚠️ Mac 迁移（2026-12-02）：模拟器不要编 x86_64。
+    # lianyu_agent.xcframework 只有 ios-arm64 与 ios-arm64-simulator 两个切片
+    # （build_agent_ios.sh 只编 aarch64 目标）。Xcode 默认在 "generic/platform=iOS Simulator"
+    # 下同时编 arm64 + x86_64，x86_64 链接时找不到切片，报：
+    #     Ld ... normal x86_64 ... linker command failed with exit code 1
+    #
+    # 这里**只排除模拟器的 x86_64**，不写死 ARCHS：
+    #   · 写 `ARCHS: arm64` 会连真机 Release 一起收窄（真机本来也只有 arm64，但
+    #     那属于"顺带生效"，不是我们要表达的意思）
+    #   · 真机构建（generic/platform=iOS）不受影响
+    # 若要支持 Intel Mac 模拟器，须给脚本加 x86_64-apple-ios 目标并重打 xcframework。
+    "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+    ONLY_ACTIVE_ARCH: YES
     # 与 Android 的 applicationId com.yunian.ai 保持品牌一致
     # ⚠️ 第 217 轮（Beta 1）：0.1.0 → 1.0.0。
     # 之前 44 个 alpha 一直报 0.1.0 —— 用户在「我 → 关于」里看到的版本

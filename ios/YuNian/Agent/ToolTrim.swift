@@ -44,14 +44,19 @@ enum ToolTrim {
         var isTrimming: Bool { !droppedToolsets.isEmpty }
 
         /// 给用户看的一句话（放在账本"没带上"那一栏）。
+        ///
+        /// ⚠️ 判定顺序有讲究：**先看 `matchedCues`，再看 `droppedToolsets`**。
+        /// 命中线索时 `droppedToolsets` 恰好是空集，若先判空集就会提前返回
+        /// "这一轮没有可裁的工具组"，把"因为提到『几点』所以保留"这一句
+        /// 变成永远走不到的死分支 —— 用户也就看不到保留的依据。
         var reason: String {
+            if !matchedCues.isEmpty {
+                return "消息提到「\(matchedCues.prefix(3).joined(separator: "、"))」，保留设备工具"
+            }
             if droppedToolsets.isEmpty {
                 return "这一轮没有可裁的工具组"
             }
-            if matchedCues.isEmpty {
-                return "消息里没有设备类意图，这一轮不下发设备工具"
-            }
-            return "消息提到「\(matchedCues.prefix(3).joined(separator: "、"))」，保留设备工具"
+            return "消息里没有设备类意图，这一轮不下发设备工具"
         }
     }
 
