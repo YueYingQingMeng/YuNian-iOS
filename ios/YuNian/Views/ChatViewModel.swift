@@ -363,6 +363,8 @@ final class ChatViewModel: ObservableObject {
     func deleteMessage(_ message: ChatSession.Message) -> Bool {
         guard let storedId = message.storedId else { return false }
         guard let repo = environment.messages else { return false }
+        // 删除前先记下附件路径：库行删掉后就查不到了。
+        let attachmentLink = (try? repo.attachmentLink(messageId: storedId)) ?? nil
         do {
             try repo.delete(messageId: storedId)
             // 同一回合的 REASONING 行也要删：否则重启后 `loadHistory` 的
@@ -373,6 +375,13 @@ final class ChatViewModel: ObservableObject {
         } catch {
             notice = "删除失败，请稍后重试"
             return false
+        }
+        // 附件文件随之清理：只删库行会留下永远不会被引用的孤儿文件
+        //（实测发一张 702KB 的图再删除，文件仍留在 attachments/）。
+        // 文件名每次发送都由时间戳 + UUID 生成，不存在被多条消息共用的情况。
+        if let attachmentLink,
+           let url = AppPaths.attachmentURL(forLink: attachmentLink) {
+            try? FileManager.default.removeItem(at: url)
         }
         // ⚠️ 必须显式从内存移除：`loadHistory` 只补头部、从不清空内存，
         // 删库后消息仍会显示、也仍会被 `historyForRequest`（读内存）送进模型。

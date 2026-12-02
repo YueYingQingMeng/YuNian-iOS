@@ -277,17 +277,13 @@ final class ChatSession: ObservableObject {
         return seconds.isFinite && seconds > 0 ? seconds : nil
     }
 
-    /// `linkString` → 附件文件 URL（重载路径用）。
+    /// `linkString` → 附件文件 URL。
     ///
-    /// iOS 自己的发送路径往库里写的是**文件名**（`saveAttachment` 的返回值），
-    /// 而更早的生图路径回填的是**绝对路径** —— 两种历史形态都要接住：
-    /// 含路径分隔符就当完整路径，否则按 attachments 目录下的文件名解析。
-    /// （只判文件名的话，用户自己发的图片/视频会在重启后全部变成文本占位。）
+    /// 实现收敛到 `AppPaths.attachmentURL(forLink:)` —— 删除消息时也要用同一套
+    /// 解析规则清理文件，两处各写一份迟早漂移。
     private static func attachmentURL(forLink link: String) -> URL {
-        if link.contains("/") { return URL(fileURLWithPath: link) }
-        let dir = (try? AppPaths.attachmentsDirectory())
-            ?? FileManager.default.temporaryDirectory
-        return dir.appendingPathComponent(link)
+        AppPaths.attachmentURL(forLink: link)
+            ?? FileManager.default.temporaryDirectory.appendingPathComponent(link)
     }
 
     private func saveAttachment(_ attachment: MessageAttachment) -> (fileName: String, url: URL)? {

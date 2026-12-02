@@ -42,6 +42,21 @@ enum AppPaths {
         try applicationSupport().appendingPathComponent(databaseName, isDirectory: false)
     }
 
+    /// 把 `message_bodies.linkString` 解析成附件文件 URL。
+    ///
+    /// 支持两种历史形态（与旧 `ChatSession.attachmentURL` 一致）：
+    /// - 文件名（iOS 发送路径写的是 `saveAttachment` 的文件名）→ attachments 目录下
+    /// - 绝对路径（早期生图路径回填的是完整路径）→ 原样使用
+    ///
+    /// 删除消息时也用它来定位要清理的文件。
+    static func attachmentURL(forLink link: String) -> URL? {
+        let value = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return nil }
+        if value.contains("/") { return URL(fileURLWithPath: value) }
+        guard let dir = try? attachmentsDirectory() else { return nil }
+        return dir.appendingPathComponent(value)
+    }
+
     /// Rust 侧日志落点（与 db 同目录，跟随 Rust 的约定）。
     /// 聊天附件的落盘目录（第 244 轮）。
     ///

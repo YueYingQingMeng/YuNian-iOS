@@ -71,6 +71,32 @@ final class MessageDeletionTests: XCTestCase {
         XCTAssertEqual(ftsCount, 0)
     }
 
+    /// 附件路径解析：文件名 → attachments 目录；绝对路径原样；空值 nil。
+    func testAttachmentURLResolvesFileNameAndAbsolutePath() {
+        XCTAssertEqual(AppPaths.attachmentURL(forLink: "/tmp/a.jpg")?.path, "/tmp/a.jpg")
+        let named = AppPaths.attachmentURL(forLink: "img_1.jpg")
+        XCTAssertEqual(named?.lastPathComponent, "img_1.jpg")
+        XCTAssertTrue(named?.path.contains("/attachments/") == true,
+                      "文件名应解析到 attachments 目录")
+        XCTAssertNil(AppPaths.attachmentURL(forLink: "   "))
+    }
+
+    /// 删除消息前能取到 linkString；删除后取不到（供清理孤儿文件）。
+    func testAttachmentLinkIsReadableBeforeDelete() throws {
+        let (messages, _, companions, _, dir) = try makeEnv()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let id = try companions.create(name: "阿念", personality: "温柔")
+
+        let messageId = try messages.insert(
+            conversationId: id, conversationType: .chat, isFromUser: true,
+            senderId: 0, type: "IMAGE", content: "",
+            searchContent: "", attachmentFileName: "img_1.jpg"
+        )
+        XCTAssertEqual(try messages.attachmentLink(messageId: messageId), "img_1.jpg")
+        try messages.delete(messageId: messageId)
+        XCTAssertNil(try messages.attachmentLink(messageId: messageId))
+    }
+
     // MARK: - 只删这一条
 
     func testDeleteOneMessageLeavesTheRest() throws {

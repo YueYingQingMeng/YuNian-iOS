@@ -242,6 +242,15 @@ final class MessageRepository {
 
     // MARK: - 删除
 
+    /// 读取某条消息的附件 linkString（删除消息前取，供清理文件）。
+    func attachmentLink(messageId: Int64) throws -> String? {
+        try database.pool.read { db in
+            try String.fetchOne(db, sql:
+                "SELECT linkString FROM message_bodies WHERE messageId = ?",
+                arguments: [messageId])
+        }
+    }
+
     /// 删除单条消息：FTS → 正文 → 元数据。
     ///
     /// 顺序不敏感（按 id 精确删），但仍先删 FTS 保持一致风格。
