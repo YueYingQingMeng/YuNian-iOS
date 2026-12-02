@@ -73,11 +73,11 @@
 | C5 | `[ ]` **分享扩展** | 从别的 App 直接把文本 / 图片分享给角色 | 中 | 真机 |
 | C6 | `[ ]` **iCloud 备份** | 现在导出到文件；iCloud 可跨设备 | 中 | 真机 |
 
-> ### ⚠️ 2026-12-02 迁移到 Mac 后：C1 / C2 / C5 的前置障碍已解除
+> ### ⚠️ 2026-12-02 迁移到 Mac 后：C1 / C2 / C5 的**构建**障碍已解除，但数据共享有硬限制
 >
 > 这三项此前标「中 / 真机」，实际卡点是**构建链建不了 Extension target**
 > （xtool/SwiftPM 方案做不到）。现在有真 Mac + Xcode + XcodeGen，
-> `project.yml` 里可以直接声明 `app-extension` / `widget-extension` target：
+> `project.yml` 里可以直接声明 `app-extension` target：
 >
 > ```yaml
 > targets:
@@ -88,13 +88,27 @@
 >     # NSExtensionPointIdentifier: com.apple.widgetkit-extension
 > ```
 >
-> 剩下的成本是真实的（WidgetKit 要单独的数据读取通道、共享 App Group、
-> Live Activity 要 ActivityKit 生命周期管理），但**不再是"做不到"**。
+> **但「能构建」不等于「能读数据」** —— 这是必须说清的一点：
 >
-> 优先级建议：**C2 桌面小组件** > **C1 灵动岛** > **C5 分享扩展**。
-> 小组件最能让人感觉「这是个 iOS App」，且不依赖付费账号（App Group 免费签名可用）。
-> C1 的 Live Activity 需要 `NSSupportsLiveActivities`，免费签名**可以**，
-> 但真机验证必须。
+> | 项 | 免费个人团队 | 说明 |
+> |---|---|---|
+> | WidgetKit extension 构建 / 装机 | ✅ 可以 | 没有专属 entitlement |
+> | **App Groups（App ↔ 小组件共享数据）** | ❌ **不支持** | Xcode 自动签名报 `Personal teams do not support App Groups` |
+> | Live Activity（`NSSupportsLiveActivities`） | ✅ 可以 | 但真机验证必须 |
+> | 推送 / TestFlight / 上架 | ❌ | 需付费会员 |
+>
+> 证据强度说明：Apple 官方 [membership 对比页](https://developer.apple.com/support/compare-memberships)
+> 写明高级能力需付费会员；多个论坛帖与 Stack Overflow 报告了实际报错。
+> **但官方「Supported capabilities (iOS)」那张表的勾选状态没拿到**（页面是 JS 渲染，
+> DocC 接口 404）。所以这是强证据、非一手确认 —— **插真机试一次即可定论**。
+>
+> 实际影响：
+> - **C2 桌面小组件**：要显示未读数 / 最近一句 → **必须付费账号**
+>   只做纯静态内容（固定文案、本 App 内资源）→ 免费账号可行，但价值很低
+> - **C1 灵动岛**：数据在 App 进程内产生、也由 App 更新，**不需要 App Group** → 免费账号可行
+> - **C5 分享扩展**：接收外部数据后要写入 App 库 → **需要 App Group** → 必须付费
+>
+> 优先级修正：**C1 灵动岛 > C2 小组件 > C5 分享扩展**（按"免费账号能否真正做完"排）。
 >
 > C6 iCloud 备份仍需要 iCloud entitlement，**免费签名不可用** —— 这条没变。
 
@@ -139,9 +153,10 @@
 > 上一版建议里的 1、2 两项**已经全部完成**（D 组整批、B1/B2/B3）。
 > 现在是真 Mac + Xcode，过去"做不到"的 iOS 平台特性不再是拦路虎。
 
-1. **C2 桌面小组件** —— 迁移后新增能力里性价比最高的一项；
-   不依赖付费账号（App Group 免费签名可用），最能体现"这是个 iOS App"
-2. **C1 灵动岛 / Live Activity** —— 生成中挂岛上，与 C2 共用 WidgetKit 基础设施
+1. **C1 灵动岛 / Live Activity** —— 数据由 App 进程产生并更新，**不需要 App Group**，
+   免费账号能真正做完；生成中挂岛上，切走也能看到进度
+2. **C2 桌面小组件** —— 要显示真实数据就必须 App Group，**需付费账号**；
+   免费签名下只能做静态内容，价值有限
 3. **A20 / D1 聊天内搜索补 UI** —— 逻辑已写好，只差一个 `searchable`，
    一小时能收；但属于 UI 改动，要先过 `DESIGN.md` 与真机
 4. **C5 分享扩展** —— 从别的 App 分享给角色，成本中等
