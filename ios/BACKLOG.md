@@ -43,7 +43,7 @@
 | B12 | `[x]` **语音消息录制** | 已完成（第 252 轮）：`VoiceRecorder` + `VoiceRecordBar`，按住说、松手发、上滑取消 | 小～中 | 真机 |
 | B13 | `[ ]` **病娇模式** | Android 有，iOS 未实现 | 小 | 主要是提示词层（`settings_json` 加键），但要知道它**确实改变行为**才值得放出来 | 单测 + 真机 |
 | B15 | `[x]` **上下文账本**（Aru 参考⑧） | 已完成：阶段 0（Rust 记录）/ 1（iOS 解析）/ 2（界面）/ **3（iOS 落 v2）**。`ContextLedgerPayload.v2JSON` 走 Rust 权威实现并自校验 | 大 | 不新增表（写 `prompt_audit.fragments_json` 的 v2）；⚠️ 不碰共享 UniFFI Record | 单测（不漏项/加总/差异公式 13 项 + Rust 15 项）+ 真机 |
-| B14 | `[ ]` **检查更新** | 未实现 | 小 | 只能查 GitHub Release（无 Mac / 无商店上架） | 真机 |
+| B14 | `[x]` **检查更新** | 已完成（第 258 轮）：`我 → 关于 → 检查更新`，查 GitHub Releases API，版本号逐段数字比较 | 小 | 单测（14 项）+ 真机 |
 
 ---
 
@@ -158,7 +158,9 @@
 2. **C2 桌面小组件** —— 要显示真实数据就必须 App Group，**需付费账号**；
    免费签名下只能做静态内容，价值有限
 4. **C5 分享扩展** —— 从别的 App 分享给角色，成本中等
-5. **B13 病娇模式 / B14 检查更新** —— 小颗粒，可批量做
+5. **B13 病娇模式** —— 小颗粒，但**卡在 Rust 侧**：`PromptOrchestratorOptions`
+   是 UniFFI Record，加字段会 ABI break；Rust 也没有消费 `yandere` 键。
+   要做必须先改 Rust 并同步 Android，不能只在 iOS 加 UI。
 6. B5 群聊 / B4 语音通话（大工程，需要单独排期）
 
 > **2026-12-02 迁移时的重要变化**：E1「真机截图通道」与 E2「本地测试目标类型检查」

@@ -1,4 +1,6 @@
 import SwiftUI
+import UIKit
+import os
 
 /// 设置行：图标 + 标题 + **一句人话解释** + 右侧状态徽标。
 ///
@@ -74,6 +76,12 @@ struct MeView: View {
 
     @State private var ownerName = ""
     @State private var didLoad = false
+
+    // 检查更新（第 258 轮）
+    @State private var isCheckingUpdate = false
+    @State private var updateSummary: String?
+    @State private var updateIsGood = false
+    private let log = Logger(subsystem: "com.yunian.ai", category: "update")
 
     var body: some View {
         NavigationStack {
@@ -576,6 +584,58 @@ struct MeView: View {
             }
             LabeledContent("版本", value: Self.appVersion)
             LabeledContent("引擎", value: "Rust Agent + SwiftUI")
+            // 检查更新（第 258 轮）：App 未上架，唯一真实的更新源是 GitHub Release。
+            checkUpdateRow
+        }
+    }
+
+    /// 「检查更新」行。
+    ///
+    /// ## 为什么是手动触发
+    /// 用户没要求就不该发网络请求；iOS 也没有后台常驻，只能"打开 App 时查"。
+    /// 所以做成一行可点，点了才查。
+    @ViewBuilder
+    private var checkUpdateRow: some View {
+        Button {
+            Task { await runUpdateCheck() }
+        } label: {
+            HStack {
+                Label("检查更新", systemImage: "arrow.triangle.2.circlepath")
+                Spacer()
+                if isCheckingUpdate {
+                    ProgressView().controlSize(.small)
+                } else if let summary = updateSummary {
+                    Text(summary)
+                        .font(.caption)
+                        .foregroundStyle(updateIsGood ? YNTheme.palette(scheme).success
+                                                       : YNTheme.palette(scheme).textSecondary)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .disabled(isCheckingUpdate)
+        .accessibilityHint("查询 GitHub 上是否有新版本")
+    }
+
+    private func runUpdateCheck() async {
+        isCheckingUpdate = true
+        defer { isCheckingUpdate = false }
+
+        switch await UpdateChecker.check() {
+        case let .updateAvailable(current, latest, url):
+            updateSummary = "有新版本 \(latest)"
+            updateIsGood = false
+            // 用系统浏览器打开 Release 页 —— 没有 App Store 链接可用。
+            // ⚠️ iOS 18 起 `UIApplication.open(_:)` 是 async 的，
+            // 不写 `await` 编译报 `expression is 'async' but is not marked with 'await'`。
+            _ = await UIApplication.shared.open(url)
+            log.notice("发现新版本 \(latest, privacy: .public)（当前 \(current, privacy: .public)）")
+        case let .upToDate(current):
+            updateSummary = "已是最新 \(current)"
+            updateIsGood = true
+        case let .failed(message):
+            updateSummary = message
+            updateIsGood = false
         }
     }
 
