@@ -183,9 +183,13 @@ private struct ChatViewContent: View {
         // `placement: .navigationBarDrawer(displayMode: .always)`：
         // 聊天页最缺纵向空间，默认的 `.automatic` 会先把搜索框藏起来，
         // 用户得下拉才看得见 —— 这里让它常驻在导航栏下方。
+        // 搜索框**下拉才出现**（系统「信息」的做法）。
+        //
+        // 之前用 `.always` 让它常驻导航栏下方，占掉 44pt ——
+        // 聊天页本来就缺纵向空间，而搜索是低频操作。
         .searchable(
             text: $model.searchText,
-            placement: .navigationBarDrawer(displayMode: .always),
+            placement: .navigationBarDrawer(displayMode: .automatic),
             prompt: "搜索聊天记录"
         )
         // 进到聊天页就**收起底部标签栏**：已经在这一层了，
@@ -343,39 +347,30 @@ private struct ChatViewContent: View {
 
     @ToolbarContentBuilder
     private func toolbarContent(colors c: YNTheme.Palette) -> some ToolbarContent {
+        // 标题栏只放**名字 + 状态**（系统「信息」的做法）。
+        //
+        // ⚠️ 原来这里是「头像 + 名字 + chevron」三件套，和下方的
+        // `.searchable` 搜索框挤在一起 —— 头像与 chevron 在 34pt 高度里
+        // 已经占了 50pt 宽度，搜索框被压窄、标题也显得局促。
+        // 系统 App 的聊天标题栏是纯文字：名字一行、状态一行。
         ToolbarItem(placement: .principal) {
-            // 第 219 轮：标题变**可点**，进"角色页"（人设/记忆/世界书/音色/会话）。
-            // 借鉴 Aru：聊天页顶栏那个头像点下去就是这位协作者的设置中枢。
-            // 用 Button 而不是 NavigationLink：工具栏里的 NavigationLink 行为不稳，
-            // 这里用受控 sheet，弹层自带导航栈（`embeddedInSheet`）。
             Button {
                 activeSheet = .companionHub
             } label: {
-                HStack(spacing: YNTheme.Space.sm) {
-                    CompanionAvatar(
-                        avatarURL: model.companion?.avatarUrl,
-                        name: model.companion?.name ?? "对话",
-                        size: 34
-                    )
+                VStack(spacing: 0) {
+                    Text(model.companion?.name ?? "对话")
+                        .font(.headline)
+                        .foregroundStyle(c.textPrimary)
+                        .lineLimit(1)
 
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(model.companion?.name ?? "对话")
-                            .font(.headline)
-                            .foregroundStyle(c.textPrimary)
-                            .lineLimit(1)
-
-                        if let subtitle = model.subtitle {
-                            Text(subtitle)
-                                .font(.caption)
-                                .foregroundStyle(c.textSecondary)
-                                .transition(.opacity)
-                        }
+                    if let subtitle = model.subtitle {
+                        Text(subtitle)
+                            .font(.caption2)
+                            .foregroundStyle(c.textSecondary)
+                            .transition(.opacity)
                     }
-
-                    Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(c.textTertiary)
                 }
+                .frame(maxWidth: .infinity)
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
