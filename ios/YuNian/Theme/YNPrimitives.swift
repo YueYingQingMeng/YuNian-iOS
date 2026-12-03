@@ -88,18 +88,13 @@ struct YNEmptyState<Actions: View>: View {
     var body: some View {
         let c = YNTheme.palette(scheme)
         VStack(spacing: YNTheme.Space.md) {
-            ZStack {
-                Circle()
-                    .fill(
-                        RadialGradient(colors: [c.accent.opacity(0.26), c.accent.opacity(0.06)],
-                                       center: .center, startRadius: 2, endRadius: 44)
-                    )
-                    .frame(width: 88, height: 88)
-                Image(systemName: icon)
-                    .font(.system(size: 32, weight: .medium))
-                    .foregroundStyle(c.accent)
-                    .symbolRenderingMode(.hierarchical)
-            }
+            // 系统空态的做法：大号 SF Symbol + 分层渲染（hierarchical），
+            // 不用径向渐变光晕 —— 那在系统底色上会显脏。
+            Image(systemName: icon)
+                .font(.system(size: 52, weight: .light))
+                .foregroundStyle(c.textTertiary)
+                .symbolRenderingMode(.hierarchical)
+                .padding(.bottom, 4)
 
             VStack(spacing: YNTheme.Space.xs) {
                 Text(title)
