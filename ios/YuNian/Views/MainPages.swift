@@ -410,6 +410,10 @@ private struct ConversationRow: View {
 
             // 右列：时间在上，未读蓝点在下 —— 信息 App 的做法。
             // 未读**不只靠颜色**：名字加粗 + 蓝点，两个线索并存（T6）。
+            //
+            // ⚠️ `frame(minHeight:)` 让「有时间戳」与「没有时间戳」的行等高：
+            // 没有时间戳时右列只有 10pt 蓝点，整行会比有时间的行矮一截，
+            // 列表看起来参差不齐（系统「信息」所有行等高）。
             VStack(alignment: .trailing, spacing: 6) {
                 HStack(spacing: 4) {
                     if isPinned {
@@ -441,6 +445,7 @@ private struct ConversationRow: View {
                         .accessibilityHidden(true)
                 }
             }
+            .frame(minHeight: 40, alignment: .top)
             .layoutPriority(1)
         }
         .padding(.vertical, 2)
