@@ -210,7 +210,8 @@ struct ConversationsView: View {
                         .foregroundStyle(c.textPrimary)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 9)
-                        .background(c.surface, in: Capsule())
+                        .background(.regularMaterial,
+                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .padding(.bottom, 24)
                         .transition(.opacity)
                         .id(notice)

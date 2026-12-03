@@ -78,10 +78,8 @@ struct FeatureRouteView: View {
                     .font(.caption2)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 1)
-                    .background(
-                        (resolved?.isBound == true ? c.accent : c.textTertiary).opacity(0.15),
-                        in: Capsule()
-                    )
+                    .background(.quaternary,
+                                in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                     .foregroundStyle(resolved?.isBound == true ? c.accent : c.textTertiary)
             }
             if let resolved, let displayName {

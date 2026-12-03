@@ -44,13 +44,12 @@ struct YNSettingsRow: View {
             Spacer(minLength: YNTheme.Space.sm)
 
             if let badge {
+                // 设置行的徽标：系统用「次要文字色 + 无底」或「小圆角淡底」，
+                // 不用胶囊（胶囊留给真正的按钮）。
                 Text(badge)
-                    .font(.caption)
-                    .foregroundStyle(badgeTint ?? c.textSecondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background((badgeTint ?? c.textSecondary).opacity(0.12),
-                                in: Capsule())
+                    .font(.footnote)
+                    .foregroundStyle(c.textSecondary)
+                    .monospacedDigit()
             }
         }
         .padding(.vertical, 2)

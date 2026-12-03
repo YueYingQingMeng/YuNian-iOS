@@ -337,17 +337,11 @@ struct AppLockOverlay: View {
                         .foregroundStyle(c.textSecondary)
                         .multilineTextAlignment(.center)
 
-                    Button {
+                    Button("关闭 App 锁") {
                         model.forceDisable()
-                    } label: {
-                        Text("关闭 App 锁")
-                            .font(.subheadline.weight(.medium))
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 10)
-                            .background(c.surface, in: Capsule())
-                            .foregroundStyle(c.textPrimary)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
                 } else {
                     if let notice = model.notice {
                         Text(notice)
@@ -359,13 +353,9 @@ struct AppLockOverlay: View {
                         model.unlock()
                     } label: {
                         Label("解锁", systemImage: "faceid")
-                            .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 22)
-                            .padding(.vertical, 12)
-                            .background(c.accent, in: Capsule())
-                            .foregroundStyle(c.onAccent)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
                     .disabled(model.isAuthenticating)
                 }
             }

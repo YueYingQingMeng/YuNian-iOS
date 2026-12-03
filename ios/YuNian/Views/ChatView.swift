@@ -314,8 +314,8 @@ private struct ChatViewContent: View {
                     .foregroundStyle(c.textPrimary)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
-                    .background(c.surface, in: Capsule())
-                    .ynElevation(YNTheme.Elevation.card)
+                    .background(.regularMaterial,
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .padding(.top, YNTheme.Space.sm)
                     .transition(.opacity)
                     .id(notice)
