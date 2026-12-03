@@ -183,6 +183,16 @@ struct ConversationsView: View {
             .navigationTitle("对话")
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    // 全局搜索（第 262 轮）：会话列表的搜索只匹配角色名与最后一条，
+                    // 聊天内搜索只在当前会话 —— 想找"上周说过的那句话"两边都做不到。
+                    NavigationLink {
+                        GlobalSearchView()
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                    }
+                    .accessibilityLabel("搜索所有聊天记录")
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     if !rows.isEmpty {
                         Text(unreadTotal > 0 ? "\(rows.count) 个 · \(unreadTotal) 未读"

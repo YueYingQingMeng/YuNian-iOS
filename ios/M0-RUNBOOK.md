@@ -174,6 +174,7 @@ xcodebuild test \
 | `CharacterCardPNGTests` | 角色卡 PNG 导出（第 258 轮）：CRC32 / Adler-32 金标向量；zlib 流的头尾与解压往返；PNG chunk 的 CRC / IHDR 字段 / tEXt(chara) 的 base64 JSON；IDAT 解压长度；系统 `UIImage` 可解码；**生成 → `CharacterCardImporter.preview` 往返** |
 | `UpdateCheckerTests` | 检查更新（第 258 轮）：版本号**逐段数字比较**（`1.10.0` > `1.9.0`，按字符串比会得出反结论）/ 缺段按 0 / 非数字段按 0 / tag 归一化（剥 `v` 前缀、截掉 `-ios-beta.N` 后缀）/ **本仓库所有 Release 都是 prerelease** 时归一化后仍能正确判定「已是最新」 |
 | `YandereModeTests` | 病娇模式（第 262 轮）：默认关闭且**不下发 `yandere` 键**（与 Android 一致）/ 开关往返 / 关闭时**删键**不写 "0" / **下发字符串 `"true"` 而不是 JSON 布尔**（Rust 的 `as_str()` 读不到布尔） |
+| `GlobalSearchTests` | 全局消息搜索（第 262 轮）：跨会话都能搜到 / 无匹配返回空 / 空查询不吐全库 / limit 生效（避免一次拉几千条卡界面） |
 | `AgentDispatchLogTests` | 回合调度日志（E4）：工具明细 JSON **键名与 Android 一致**（name/args/result/elapsedMs/ok）/ 事件流只写 kind/text/extra / 摘要**按字符**截断 200（中文不切半）/ `agent_dispatch_log` 真写入并回读（provider、起止 ms、轮数、完成原因、错误、工具名、JSON 列、query 摘要）/ `confirm_pending` 原样落库 |
 | `ImageGenPreferencesTests` | 生图配置（B2 死链修复）：未配置/开关关 → nil；有开关无模型 → nil；尺寸/张数归一与参数合并；键契约（`image_gen.enabled/size/count` + `feature_route.image.model`） |
 
