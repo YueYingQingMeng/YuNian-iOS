@@ -1219,6 +1219,19 @@ impl AgentRuntime {
                         sys.push_str("\n\n");
                         sys.push_str(&suffix);
                     }
+                    // 病娇模式（BACKLOG B13）：同样是 settings 下发，
+                    // 不碰跨端共享 Record。紧跟语言要求之后 ——
+                    // 两者都是"这一轮请你怎么表现"，贴着读更连贯。
+                    let yandere_enabled = self
+                        .setting_str("yandere")
+                        .map(|v| v == "true" || v == "1")
+                        .unwrap_or(false);
+                    if let Some(block) =
+                        crate::prompt_orchestrator::yandere_suffix(yandere_enabled)
+                    {
+                        sys.push_str("\n\n");
+                        sys.push_str(&block);
+                    }
                     // 核心插件提示词片段（cordis：core-prompt-fragments 插件注入）
                     for fragment in self.core_plugin_prompt_fragments() {
                         if fragment.content.trim().is_empty() {

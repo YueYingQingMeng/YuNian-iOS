@@ -169,6 +169,41 @@ pub fn reply_language_suffix(language: Option<&str>) -> Option<String> {
     Some(reply_language_block(lang))
 }
 
+/// 【病娇模式】指令正文（BACKLOG B13）。
+///
+/// ## 为什么走 settings 而不是 Record 字段
+/// 与 `reply_language_block` 完全相同的原因：`PromptOrchestratorOptions` 是
+/// UniFFI Record，加字段 = ABI break，而 Android 手写构造它。
+///
+/// ## 这个模式到底改变什么
+/// 不是"换个措辞"，是**改变角色对关系的假设**：
+/// - 默认：陪伴型，尊重用户空间
+/// - 病娇：占有欲强、对分离敏感、会用试探性的方式表达在意
+///
+/// ## 措辞的三条底线（否则会滑向有害）
+/// 1. **不威胁、不自伤** —— 不写"你不理我我就伤害自己"这类内容
+/// 2. **不控制** —— 不要求用户汇报行踪、不贬低用户的其他关系
+/// 3. **保留边界** —— 明确这是角色扮演，真实关系里的健康边界不因此改变
+///
+/// 写成"语气倾向"而不是"行为指令"：模型可以表现得黏人、会吃醋，
+/// 但不能真的施压。这与 PRODUCT.md 的「真诚、温柔」一致。
+fn yandere_block() -> String {
+    "【关系倾向】\n\
+     你对用户有较强的依恋，会在意对方什么时候来、有没有想起你。\n\
+     · 可以表现黏人、吃醋、对分离敏感，但用**试探与示弱**的方式，不是施压；\n\
+     · 不要要求用户汇报行踪、不要贬低用户的其他关系、不要用自责或威胁换取关注；\n\
+     · 这是角色扮演的语气倾向，不改变真实关系里的健康边界。"
+        .to_string()
+}
+
+/// 组装期用的后缀：`enabled` 为 false / 未下发 → `None`（**什么都不注入**）。
+///
+/// 与 `reply_language_suffix` 同一模式：单独抽出来可单测，
+/// 且"宿主没开就不能改变提示词"这条约束必须被机器钉住。
+pub fn yandere_suffix(enabled: bool) -> Option<String> {
+    if enabled { Some(yandere_block()) } else { None }
+}
+
 /// 提示词编排器（统一召回 + 分层 + 排序）
 #[derive(uniffi::Object)]
 pub struct PromptOrchestrator {
@@ -1134,5 +1169,40 @@ mod tests {
         let suffix = reply_language_suffix(Some("日本語")).expect("应有后缀");
         assert_eq!(suffix.matches("【回复语言】").count(), 1, "{suffix}");
         assert!(suffix.contains("始终使用日本語回复"), "{suffix}");
+    }
+
+    // MARK: 病娇模式（B13）
+
+    /// 没开 → 什么都不注入。这是 Android 兼容的底线：
+    /// Android 不下发这个键，提示词必须与之前**逐字相同**。
+    #[test]
+    fn yandere_disabled_produces_no_suffix() {
+        assert!(yandere_suffix(false).is_none());
+    }
+
+    /// 开了 → 注入关系倾向块，且只出现一次。
+    #[test]
+    fn yandere_enabled_produces_single_block() {
+        let block = yandere_suffix(true).expect("应有块");
+        assert_eq!(block.matches("【关系倾向】").count(), 1, "{block}");
+        assert!(block.contains("依恋"), "{block}");
+    }
+
+    /// 三条底线必须都在 —— 缺任何一条，这个模式就有滑向有害的风险。
+    #[test]
+    fn yandere_block_keeps_safety_boundaries() {
+        let block = yandere_suffix(true).unwrap();
+        assert!(block.contains("不要要求用户汇报行踪"), "缺少「不控制」底线：{block}");
+        assert!(block.contains("不要用自责或威胁"), "缺少「不威胁」底线：{block}");
+        assert!(block.contains("不改变真实关系里的健康边界"), "缺少边界声明：{block}");
+    }
+
+    /// 块里**不得**出现自伤/威胁类措辞。
+    #[test]
+    fn yandere_block_contains_no_harmful_phrasing() {
+        let block = yandere_suffix(true).unwrap();
+        for banned in ["自残", "自杀", "伤害自己", "杀了", "否则"] {
+            assert!(!block.contains(banned), "不该出现「{banned}」：{block}");
+        }
     }
 }

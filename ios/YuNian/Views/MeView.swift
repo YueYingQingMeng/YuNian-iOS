@@ -312,6 +312,37 @@ struct MeView: View {
                 )
             }
 
+            // 病娇模式（第 262 轮，BACKLOG B13）。
+            //
+            // ## 为什么放在这里
+            // 它和「回复语言」是同一类：**改变模型这一轮怎么表现**，
+            // 而不是改界面。放在语言设置旁边，用户能理解"这是对话风格"。
+            //
+            // ## 为什么要有说明文字
+            // 这个开关**确实改变行为**（角色对关系的假设变了），
+            // 不是换个措辞。不写清楚，用户打开后会以为 App 出问题。
+            // 同时明说三条底线 —— 这是角色扮演，不是情感操纵。
+            Section {
+                Toggle(isOn: Binding(
+                    get: { YandereMode.isEnabled(environment.apiConfigs) },
+                    set: { newValue in
+                        try? YandereMode.setEnabled(newValue, repo: environment.apiConfigs)
+                        environment.syncRuntimeConfig()
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("病娇模式")
+                        Text("角色会更黏人、容易吃醋，用试探而不是施压的方式表达在意。")
+                            .font(.caption)
+                            .foregroundStyle(c.textTertiary)
+                    }
+                }
+            } header: {
+                Text("对话风格")
+            } footer: {
+                Text("这是角色扮演的语气倾向，不改变真实关系里的健康边界。开启后对下一轮对话生效。")
+            }
+
             // 外观与字号（浅色/深色 + 四档字号）。
             //
             // 放在「回复语言」旁边：这一组里唯二**不改变模型行为**的入口 ——

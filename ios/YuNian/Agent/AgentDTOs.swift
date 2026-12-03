@@ -176,6 +176,14 @@ struct AgentSettings: Codable, Sendable, Equatable {
     /// 下发空串会让"宿主没配"与"配了空"在引擎侧无法区分。
     var replyLanguage: String?
 
+    /// 病娇模式（第 262 轮，Rust 侧 `settings_json.yandere`）。
+    ///
+    /// ## 为什么是 String 而不是 Bool
+    /// Rust 侧用 `setting_str("yandere")` 读**字符串**（与 reply_language 同一个
+    /// 通用读取器）。下发 `"true"` / `"1"` 都算开启；**不下发这个键** = 关闭，
+    /// 与 Android 行为完全一致（Android 目前不发这个键）。
+    var yandere: String?
+
     enum CodingKeys: String, CodingKey {
         case role
         case timezone
@@ -186,6 +194,10 @@ struct AgentSettings: Codable, Sendable, Equatable {
         /// Rust 侧 `orchestration_options` 读它并在【角色设定】之后注入【回复语言】。
         /// 缺键 = 不注入 = 与 Android 行为一致。
         case replyLanguage = "reply_language"
+        /// 病娇模式（第 262 轮）：`"true"` / `"1"` = 开启。
+        /// Rust `agent.rs` 读它并在【回复语言】之后注入【关系倾向】块。
+        /// 缺键 = 不注入 = 与 Android 行为一致。
+        case yandere
     }
 
     init(
@@ -194,7 +206,8 @@ struct AgentSettings: Codable, Sendable, Equatable {
         ownerName: String? = nil,
         workingMemoryLimit: Int? = nil,
         imageGenRules: String? = nil,
-        replyLanguage: String? = nil
+        replyLanguage: String? = nil,
+        yandere: String? = nil
     ) {
         self.role = role
         self.timezone = timezone
@@ -202,6 +215,7 @@ struct AgentSettings: Codable, Sendable, Equatable {
         self.workingMemoryLimit = workingMemoryLimit
         self.imageGenRules = imageGenRules
         self.replyLanguage = replyLanguage
+        self.yandere = yandere
     }
 
     /// 用系统当前时区填充 `timezone`。

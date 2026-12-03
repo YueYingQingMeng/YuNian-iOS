@@ -644,6 +644,13 @@ final class AppEnvironment: ObservableObject {
         if let repo = apiConfigs {
             s.replyLanguage = ReplyLanguage.load(from: repo).languageName
         }
+        // 第 262 轮：病娇模式。
+        // ⚠️ 关闭时**保持 nil**（不下发这个键）—— 与 Android 完全一致。
+        // 开启时下发 "true"，Rust 侧 `setting_str("yandere")` 读取并注入关系倾向块。
+        if let repo = apiConfigs,
+           (try? repo.metaValue(forKey: YandereMode.key)) == "1" {
+            s.yandere = "true"
+        }
         return s
     }
 
