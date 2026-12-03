@@ -62,6 +62,8 @@ private struct ChatViewContent: View {
         case companionHub
         case image
         case ledger
+        /// 顶栏「发送照片」入口（A9，第 254 轮补）。
+        case photo
 
         var id: String {
             switch self {
@@ -69,6 +71,7 @@ private struct ChatViewContent: View {
             case .companionHub: return "hub"
             case .image: return "image"
             case .ledger: return "ledger"
+            case .photo: return "photo"
             }
         }
     }
@@ -221,6 +224,28 @@ private struct ChatViewContent: View {
                 CompanionHubView(companionId: model.companionId, embeddedInSheet: true)
             case .image:
                 ImageRequestSheet(model: model)
+            case .photo:
+                // A9 顶栏备用发图入口：与输入栏 `+ → 从相册选择` 走同一个
+                // 自绘相册和同一套压缩路径，只是入口位置不同。
+                PhotoLibraryPicker(mediaKind: .photo) { media in
+                    activeSheet = nil
+                    switch media {
+                    case .image(let data):
+                        if let attachment = MessageAttachment.fromImageData(data) {
+                            model.pendingAttachment = attachment
+                        } else {
+                            model.reportError("这张图格式不支持")
+                        }
+                    case .video(let url):
+                        if let attachment = MessageAttachment.fromVideoURL(url) {
+                            model.pendingAttachment = attachment
+                        } else {
+                            model.reportError("这个视频读不出来")
+                        }
+                    }
+                } onCancel: {
+                    activeSheet = nil
+                }
             case .ledger:
                 NavigationStack {
                     // 取**最近一条助手消息**那一轮：点"账本"想看的就是"刚刚这一轮"。
@@ -367,6 +392,11 @@ private struct ChatViewContent: View {
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
                 Button {
+                    activeSheet = .photo
+                } label: {
+                    Label("发送照片", systemImage: "photo.on.rectangle")
+                }
+                Button {
                     model.composerSheet = .ledger
                 } label: {
                     Label("上下文账本", systemImage: "doc.text.magnifyingglass")
@@ -379,7 +409,7 @@ private struct ChatViewContent: View {
             } label: {
                 Image(systemName: "ellipsis.circle")
             }
-            .accessibilityLabel("更多：上下文账本、画一张")
+            .accessibilityLabel("更多：发送照片、上下文账本、画一张")
         }
     }
 
