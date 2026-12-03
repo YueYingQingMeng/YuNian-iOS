@@ -123,7 +123,7 @@
 |---|---|---|---|---|
 | E1 | `[x]` **真机截图 / 启动通道** | 迁移到 Mac 后解决：模拟器 `xcrun simctl io <dev> screenshot` 可用（已实测出图）；真机走 Xcode 的 Devices 窗口或 `xcrun devicectl` | 中 | 能自己截到一张图 |
 | E2 | `[x]` **本地测试目标的类型检查** | 迁移到 Mac 后解决：`xcodebuild build-for-testing` 本地即可编测试目标（已实测）；`xcodebuild test` 本地跑完 572 项 | 小～中 | 本地能拦下测试文件语法/类型错 |
-| E3 | `[ ]` **CI 产出 release IPA** | 现在本地打（脚本已固化 + 三重自检）；CI 出更省事、也可复现 | 中 | CI 能下到可发布的 IPA |
+| E3 | `[x]` **CI 产出 release IPA** | 已完成（实际早就有了，只是 BACKLOG 没勾）：workflow 的 `app-device` job 会 archive + 组装未签名 .ipa 并上传 artifact「YuNian-unsigned-ipa」，保留 14 天。已确认 run 47181969925 成功产出 | 中 | CI 能下到可发布的 IPA |
 | E4 | `[x]` **回合审计日志 parity** | 已完成（2026-12-03）：每回合写 `agent_dispatch_log`——provider/model、起止、轮数、完成原因、错误、工具名快照、**工具调用明细**（由 ToolHost 采集）、事件流、query 摘要。`confirm_pending` 也记 | 中 | 单测（8 项，含真写入回读） | 设备日志里能还原一回合 |
 | E5 | `[x]` **关卡：装饰层不得参与布局** | 已完成（第 262 轮）：`verify_decoration_layout.py` 扫描 `Theme/` 与 `Views/` 下 >400pt 的固定 frame。用变异测试验证过能抓到（故意写 520pt → 报错）。关卡总数 34 → 35 | 小 | 关卡能拦下 |
 | E6 | `[-]` **本地脚本单一来源** | 迁移到 Mac 后不再需要：仓库里只剩 `scripts/` 一份，`/home/dev/` 那套 WSL 脚本已不在本机 | 小 | `diff` 无副本 |
