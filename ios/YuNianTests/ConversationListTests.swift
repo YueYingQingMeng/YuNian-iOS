@@ -165,4 +165,61 @@ final class ConversationListTests: XCTestCase {
         XCTAssertEqual(rows.first { $0.companionId == other }?.messageCount, 1)
         XCTAssertEqual(rows.first { $0.companionId == mine }?.messageCount, 0)
     }
+
+
+    // MARK: - 删除会话（B16）
+
+    /// 删除会话 = 清消息 + 删角色。两步都要做，顺序不能反。
+    ///
+    /// ⚠️ schema v45 只有 2 个外键（都在消息正文表上），
+    /// `messages` 对 `companions` **没有级联删除**。先删角色会留下孤儿消息行。
+    func testDeleteConversationRemovesBothMessagesAndCompanion() throws {
+        let (conv, companions, messages, _, dir) = try makeEnv()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let id = try companions.create(name: "要被删的", personality: "x")
+        try insert(messages, companion: id, text: "第一条")
+        try insert(messages, companion: id, text: "第二条")
+
+        // 与 MainPages.deleteConversation 相同的顺序
+        _ = try conv.clearConversation(companionId: id, messages: messages)
+        try companions.delete(id: id)
+
+        XCTAssertTrue(try messages.history(conversationId: id, type: .chat).isEmpty,
+                      "消息必须清干净")
+        XCTAssertNil(try companions.fetch(id: id), "角色必须被删掉")
+        XCTAssertFalse(try conv.rows().contains { $0.companionId == id },
+                       "会话列表里不该再出现这一行")
+    }
+
+    /// 删除会话**不影响别的角色** —— 这是最容易被写错的地方
+    /// （比如误用了不带 companionId 的 DELETE）。
+    func testDeleteConversationDoesNotTouchOtherCompanions() throws {
+        let (conv, companions, messages, _, dir) = try makeEnv()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let mine = try companions.create(name: "要删的", personality: "x")
+        let other = try companions.create(name: "要留的", personality: "x")
+        try insert(messages, companion: mine, text: "删我")
+        try insert(messages, companion: other, text: "留我")
+
+        _ = try conv.clearConversation(companionId: mine, messages: messages)
+        try companions.delete(id: mine)
+
+        XCTAssertNil(try companions.fetch(id: mine))
+        XCTAssertNotNil(try companions.fetch(id: other), "别的角色必须还在")
+        XCTAssertEqual(try messages.history(conversationId: other, type: .chat).count, 1,
+                       "别的角色的消息必须还在")
+    }
+
+    /// 没有消息的会话也能删（新建角色后从未聊天的情况）。
+    func testDeleteEmptyConversationWorks() throws {
+        let (_, companions, _, _, dir) = try makeEnv()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let id = try companions.create(name: "空会话", personality: "x")
+        XCTAssertNoThrow(try companions.delete(id: id))
+        XCTAssertNil(try companions.fetch(id: id))
+    }
+
 }

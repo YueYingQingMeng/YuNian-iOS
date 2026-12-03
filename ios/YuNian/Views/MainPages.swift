@@ -20,6 +20,12 @@ struct ConversationsView: View {
     @State private var rows: [ConversationRepository.ConvRow] = []
     @State private var loadError: String?
     @State private var query = ""
+    /// 待**删除会话**的那一行（连角色一起删，比清空记录更重）。
+    ///
+    /// 与「清空记录」的区别：
+    /// - 清空记录：只删消息，角色保留（人设/记忆/世界书都在）
+    /// - 删除会话：连角色一起删 —— 通讯录里也不再有这个人
+    @State private var deleteTarget: ConversationRepository.ConvRow?
     /// 待清空记录的那个会话（危险操作要二次确认，并显示会删掉多少条）。
     @State private var clearTarget: ConversationRepository.ConvRow?
     @State private var notice: String?
@@ -120,6 +126,12 @@ struct ConversationsView: View {
                                 // 只清理**这个会话**的记录，不动角色 ——
                                 // 与「通讯录」里删角色是两件事，菜单文案要分清。
                                 .swipeActions(edge: .trailing) {
+                                    // 删除会话（连角色）放最右 —— 破坏性最强。
+                                    Button(role: .destructive) {
+                                        deleteTarget = row
+                                    } label: {
+                                        Label("删除", systemImage: "trash")
+                                    }
                                     if row.messageCount > 0 {
                                         Button(role: .destructive) {
                                             clearTarget = row
@@ -186,6 +198,19 @@ struct ConversationsView: View {
                 Button("取消", role: .cancel) { loadError = nil }
             } message: {
                 Text(loadError ?? "发生未知错误")
+            }
+            // 删除会话：比清空记录更重 —— 连角色一起删。
+            .confirmationDialog("删除与「\(deleteTarget?.name ?? "")」的会话？",
+                                isPresented: Binding(get: { deleteTarget != nil },
+                                                     set: { if !$0 { deleteTarget = nil } }),
+                                titleVisibility: .visible) {
+                Button("删除会话和角色", role: .destructive) {
+                    if let target = deleteTarget { deleteConversation(target) }
+                    deleteTarget = nil
+                }
+                Button("取消", role: .cancel) { deleteTarget = nil }
+            } message: {
+                Text("会删除这段对话的全部消息，**并从通讯录里移除这个角色**（人设、记忆、世界书一并删除）。不可恢复。只想清聊天记录请用「清空记录」。")
             }
             .confirmationDialog("清空与「\(clearTarget?.name ?? "")」的聊天记录？",
                                 isPresented: Binding(get: { clearTarget != nil },
@@ -300,6 +325,42 @@ struct ConversationsView: View {
             reload()
         } catch {
             notice = "清空失败，请稍后重试"
+        }
+    }
+
+    /// 删除整个会话：**先清消息，再删角色**。
+    ///
+    /// ## 为什么是这个顺序
+    /// schema v45 只有 2 个外键（都在消息正文表上），`messages` 对
+    /// `companions` **没有级联删除**。先删角色会留下孤儿消息行 ——
+    /// 那些行永远查不到、却占着库。
+    ///
+    /// ## 为什么还要显式清消息
+    /// 光删角色不够：消息行不跟着走。所以两步都要做，且顺序不能反。
+    private func deleteConversation(_ row: ConversationRepository.ConvRow) {
+        guard let database = environment.database else { return }
+        do {
+            // 1) 清消息（含 FTS、正文、附件）
+            _ = try ConversationRepository(database: database)
+                .clearConversation(companionId: row.companionId,
+                                   messages: environment.messages)
+            // 2) 删角色本身（人设/记忆/世界书随角色走）
+            try CompanionRepository(database: database).delete(id: row.companionId)
+            // 3) 置顶/免打扰的 id 也一并清掉，否则下次同名角色会继承旧状态
+            if pinnedIds.contains(row.companionId) {
+                pinnedIds.removeAll { $0 == row.companionId }
+                try metaRepo?.setMetaValue(pinnedIds.map(String.init).joined(separator: ","),
+                                           forKey: ConversationFlagsStore.pinnedKey)
+            }
+            if mutedIds.contains(row.companionId) {
+                mutedIds.removeAll { $0 == row.companionId }
+                try metaRepo?.setMetaValue(mutedIds.map(String.init).joined(separator: ","),
+                                           forKey: ConversationFlagsStore.mutedKey)
+            }
+            notice = "已删除与 \(row.name) 的会话"
+            reload()
+        } catch {
+            notice = "删除失败，请稍后重试"
         }
     }
 
