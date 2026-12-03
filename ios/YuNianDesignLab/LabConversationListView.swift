@@ -1,9 +1,11 @@
 import SwiftUI
 
-/// 会话列表 —— 设计实验室第一屏。
+/// 会话列表 —— Aru 风格。
 ///
-/// 目标：在纯系统 `List` 的基础上，用细节让它有"产品感"：
-/// 真实头像、等高的行、未读蓝点、时间语义化（今天/昨天/周三）。
+/// ## 与系统 List 的区别
+/// - 不用 `List`：Aru 用**大留白 + 细边框卡片**，不是系统分组列表
+/// - 每段对话是一张卡，卡间 12pt
+/// - 大号轻字重标题「消息」，下面一行极小的元信息
 struct LabConversationListView: View {
     @ObservedObject var store: LabStore
     @State private var searchText = ""
@@ -17,128 +19,100 @@ struct LabConversationListView: View {
     }
 
     var body: some View {
-        List {
-            if filtered.isEmpty {
-                ContentUnavailableView(
-                    "没有找到",
-                    systemImage: "magnifyingglass",
-                    description: Text("换个关键词试试")
-                )
-                .listRowBackground(Color.clear)
-            } else {
-                ForEach(filtered) { conversation in
-                    NavigationLink {
-                        LabChatView(conversation: conversation)
-                    } label: {
-                        LabConversationRow(conversation: conversation)
+        ScrollView {
+            VStack(alignment: .leading, spacing: LabTheme.sectionGap) {
+                // 页头：大号轻字重标题 + 元信息
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("消息")
+                        .font(LabTheme.heroFont(32))
+                        .foregroundStyle(LabTheme.textPrimary)
+                    Text("\(store.conversations.count) 段对话 · \(LabTheme.timeGreeting())")
+                        .font(LabTheme.meta)
+                        .foregroundStyle(LabTheme.textTertiary)
+                }
+                .padding(.horizontal, LabTheme.pageMargin)
+                .padding(.top, 8)
+
+                // 会话卡
+                VStack(spacing: 10) {
+                    ForEach(filtered) { conversation in
+                        NavigationLink {
+                            LabChatView(conversation: conversation)
+                        } label: {
+                            LabConversationCard(conversation: conversation)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
+                .padding(.horizontal, LabTheme.pageMargin)
+
+                Spacer(minLength: 24)
             }
         }
-        .listStyle(.insetGrouped)
-        .navigationTitle("消息")
-        .searchable(text: $searchText, prompt: "搜索")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    // 实验室占位
-                } label: {
-                    Image(systemName: "square.and.pencil")
-                }
-                .accessibilityLabel("新建对话")
-            }
-        }
+        .background(LabCanvas())
+        .scrollIndicators(.hidden)
+        .toolbar(.hidden, for: .navigationBar)
     }
 }
 
-// MARK: - 行
+// MARK: - 会话卡
 
-struct LabConversationRow: View {
+struct LabConversationCard: View {
     let conversation: LabConversation
-
     private var color: Color { LabTheme.characterColor(conversation.name) }
 
     var body: some View {
-        HStack(spacing: 12) {
-            LabAvatar(name: conversation.name, size: 48, color: color)
+        HStack(spacing: 14) {
+            LabAvatar(name: conversation.name, size: 46, color: color)
 
-            VStack(alignment: .leading, spacing: 3) {
-                Text(conversation.name)
-                    .font(.body)
-                    .fontWeight(conversation.unread ? .semibold : .regular)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(conversation.name)
+                        .font(LabTheme.cardTitle)
+                        .foregroundStyle(LabTheme.textPrimary)
+
+                    if conversation.unread {
+                        Circle()
+                            .fill(color)
+                            .frame(width: 6, height: 6)
+                    }
+                }
 
                 Text(conversation.preview)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .font(LabTheme.subhead)
+                    .foregroundStyle(LabTheme.textSecondary)
                     .lineLimit(1)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
 
-            VStack(alignment: .trailing, spacing: 6) {
-                Text(LabTimeText.relative(conversation.timestamp))
-                    .font(.footnote)
-                    .foregroundStyle(.tertiary)
-                    .monospacedDigit()
+            Spacer(minLength: 8)
 
-                if conversation.unread {
-                    Circle()
-                        .fill(color)
-                        .frame(width: 10, height: 10)
-                }
-            }
-            .frame(minHeight: 40, alignment: .top)
-            .layoutPriority(1)
+            Text(LabTimeText.relative(conversation.timestamp))
+                .font(LabTheme.meta)
+                .foregroundStyle(LabTheme.textTertiary)
+                .monospacedDigit()
         }
-        .padding(.vertical, 2)
-    }
-}
-
-// MARK: - 头像
-
-/// 头像：有图用图，没图用「名字首字 + 角色色」的圆形。
-///
-/// ⚠️ 顺序必须是 `frame` → `scaledToFill` 之前的父级已有确定尺寸，
-/// 否则图片按原始尺寸撑开再被裁掉（生产代码踩过这个坑）。
-struct LabAvatar: View {
-    let name: String
-    var size: CGFloat = 44
-    var color: Color = LabTheme.accent
-
-    var body: some View {
-        ZStack {
-            Circle()
-                .fill(
-                    LinearGradient(
-                        colors: [color.opacity(0.9), color.opacity(0.65)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
+        .padding(.horizontal, LabTheme.cardPadding)
+        .padding(.vertical, 16)
+        .background(
+            RoundedRectangle(cornerRadius: LabTheme.cardRadius, style: .continuous)
+                .fill(LabTheme.card)
+                .overlay(
+                    RoundedRectangle(cornerRadius: LabTheme.cardRadius, style: .continuous)
+                        .strokeBorder(LabTheme.cardStroke, lineWidth: 1)
                 )
-
-            Text(String(name.prefix(1)))
-                .font(.system(size: size * 0.4, weight: .semibold))
-                .foregroundStyle(.white)
-        }
-        .frame(width: size, height: size)
-        .clipShape(Circle())
-        .accessibilityHidden(true)
+        )
     }
 }
 
 // MARK: - 时间文案
 
 enum LabTimeText {
-    /// 今天 → 「14:32」；昨天 → 「昨天」；更早 → 「周三」；一周以上 → 「12/3」
     static func relative(_ date: Date) -> String {
         let cal = Calendar.current
         if cal.isDateInToday(date) {
             return date.formatted(date: .omitted, time: .shortened)
         }
-        if cal.isDateInYesterday(date) {
-            return "昨天"
-        }
+        if cal.isDateInYesterday(date) { return "昨天" }
         let days = cal.dateComponents([.day], from: date, to: Date()).day ?? 0
         if days < 7 {
             let weekday = cal.component(.weekday, from: date)

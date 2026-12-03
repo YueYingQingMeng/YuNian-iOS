@@ -1,123 +1,122 @@
 import SwiftUI
 
-/// 聊天页 —— 设计实验室的核心屏。
+/// 聊天页 —— Aru 风格。
 ///
-/// ## 这一屏在试什么
-/// 1. **角色专属色**：用户气泡用角色色，不是全 App 一个紫
-/// 2. **时段问候**：标题栏副标题随一天变化
-/// 3. **typing 三点**：有节奏的呼吸，`reduceMotion` 时静止
-/// 4. **消息分组**：同角色连续消息收紧间距，只有最后一条带尾巴
-/// 5. **发送反馈**：气泡轻微上浮
+/// ## 核心区别（与系统「信息」不同）
+/// Aru 的聊天**不对称**：
+/// - **AI 的话是文字**，直接浮在画布上（不套气泡），像文章
+/// - **用户的话是气泡**，右侧，角色色底
+///
+/// 这种不对称才有"在听一个人说话"的感觉；两边都是气泡只是"发消息"。
 struct LabChatView: View {
     let conversation: LabConversation
 
     @State private var draft = ""
     @State private var messages: [LabMessage] = []
     @State private var isTyping = false
-    @State private var sendPulse = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var characterColor: Color {
-        LabTheme.characterColor(conversation.name)
-    }
+    private var color: Color { LabTheme.characterColor(conversation.name) }
 
     var body: some View {
-        VStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        if messages.isEmpty {
-                            LabEmptyChat(conversation: conversation)
-                        } else {
-                            ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
-                                let previous = index > 0 ? messages[index - 1] : nil
-                                let next = index + 1 < messages.count ? messages[index + 1] : nil
+        ZStack {
+            LabCanvas()
 
-                                if showsTimeDivider(previous: previous, current: message) {
-                                    LabTimeDivider(date: message.timestamp)
+            VStack(spacing: 0) {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            if messages.isEmpty {
+                                LabEmptyChat(conversation: conversation)
+                            } else {
+                                ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
+                                    let previous = index > 0 ? messages[index - 1] : nil
+                                    let next = index + 1 < messages.count ? messages[index + 1] : nil
+
+                                    if showsTimeDivider(previous: previous, current: message) {
+                                        LabTimeDivider(date: message.timestamp)
+                                    }
+
+                                    LabMessageRow(
+                                        message: message,
+                                        characterName: conversation.name,
+                                        characterColor: color,
+                                        isFirstOfGroup: previous?.isFromUser != message.isFromUser,
+                                        isLastOfGroup: next?.isFromUser != message.isFromUser
+                                    )
+                                    .id(message.id)
                                 }
 
-                                LabBubbleRow(
-                                    message: message,
-                                    characterName: conversation.name,
-                                    characterColor: characterColor,
-                                    isFirstOfGroup: previous?.isFromUser != message.isFromUser,
-                                    isLastOfGroup: next?.isFromUser != message.isFromUser
-                                )
-                                .id(message.id)
+                                if isTyping {
+                                    LabTypingIndicator(color: color)
+                                        .padding(.horizontal, LabTheme.pageMargin)
+                                        .padding(.top, 6)
+                                }
                             }
+                        }
+                        .padding(.top, 12)
+                    }
+                    .scrollIndicators(.hidden)
+                    .defaultScrollAnchor(.bottom)
+                    .onChange(of: messages.count) { _, _ in
+                        if let last = messages.last {
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
+                                proxy.scrollTo(last.id, anchor: .bottom)
+                            }
+                        }
+                    }
+                }
 
-                            if isTyping {
-                                LabTypingIndicator(color: characterColor)
-                                    .padding(.leading, 16)
-                                    .padding(.vertical, 6)
-                            }
-                        }
-                    }
-                    .padding(.vertical, 8)
-                }
-                .defaultScrollAnchor(.bottom)
-                .onChange(of: messages.count) { _, _ in
-                    if let last = messages.last {
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
-                            proxy.scrollTo(last.id, anchor: .bottom)
-                        }
-                    }
-                }
+                LabComposer(draft: $draft, characterColor: color, onSend: send)
             }
-
-            LabComposer(
-                draft: $draft,
-                characterColor: characterColor,
-                onSend: send
-            )
         }
-        .background(Color(uiColor: .systemGroupedBackground))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                VStack(spacing: 0) {
+                VStack(spacing: 1) {
                     Text(conversation.name)
-                        .font(.headline)
-                        .foregroundStyle(.primary)
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(LabTheme.textPrimary)
                     Text(LabTheme.timeGreeting())
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 11))
+                        .foregroundStyle(LabTheme.textTertiary)
                 }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    // 占位
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .foregroundStyle(LabTheme.textSecondary)
+                }
+                .accessibilityLabel("更多")
             }
         }
         .toolbar(.hidden, for: .tabBar)
-        .onAppear {
-            messages = conversation.messages
-        }
+        // 导航栏与画布同色：否则浅色导航栏与深色内容割裂。
+        .toolbarBackground(LabTheme.canvas, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)
+        .preferredColorScheme(.dark)
+        .onAppear { messages = conversation.messages }
     }
 
     private func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        let message = LabMessage(text: text, isFromUser: true, timestamp: Date())
-        messages.append(message)
+        messages.append(LabMessage(text: text, isFromUser: true, timestamp: Date()))
         draft = ""
 
-        // 发送反馈：气泡轻微上浮后归位（reduceMotion 时不做）
-        if !reduceMotion {
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
-                sendPulse.toggle()
-            }
-        }
-
-        // 模拟对方回复
         isTyping = true
         Task {
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            try? await Task.sleep(nanoseconds: 1_400_000_000)
             isTyping = false
-            let reply = LabMessage(
-                text: "我在呢。你刚才说的，我记住了。",
-                isFromUser: false,
-                timestamp: Date()
+            messages.append(
+                LabMessage(text: "我在呢。你刚才说的，我记住了。",
+                           isFromUser: false,
+                           timestamp: Date())
             )
-            messages.append(reply)
         }
     }
 
@@ -127,77 +126,13 @@ struct LabChatView: View {
     }
 }
 
-// MARK: - 空态
+// MARK: - 消息行
 
-/// 空态：**她在那儿**，不是一个通用图标。
-struct LabEmptyChat: View {
-    let conversation: LabConversation
-
-    private let prompts = ["在吗？", "今天过得怎么样？", "给我讲件你今天遇到的小事"]
-
-    var body: some View {
-        VStack(spacing: 20) {
-            Spacer(minLength: 40)
-
-            LabAvatar(
-                name: conversation.name,
-                size: 72,
-                color: LabTheme.characterColor(conversation.name)
-            )
-
-            VStack(spacing: 6) {
-                Text(conversation.name)
-                    .font(.title3.weight(.semibold))
-                Text("还没聊过。说点什么开始吧。")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-
-            VStack(spacing: 0) {
-                ForEach(Array(prompts.enumerated()), id: \.offset) { index, prompt in
-                    Button {
-                        // 实验室里只做视觉；点击无副作用
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "bubble.left")
-                                .font(.body)
-                                .foregroundStyle(LabTheme.characterColor(conversation.name))
-                            Text(prompt)
-                                .font(.body)
-                                .foregroundStyle(.primary)
-                            Spacer(minLength: 0)
-                            Image(systemName: "chevron.right")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.tertiary)
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 14)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-
-                    if index < prompts.count - 1 {
-                        Divider().padding(.leading, 44)
-                    }
-                }
-            }
-            .background(
-                Color(uiColor: .secondarySystemGroupedBackground),
-                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-            )
-            .padding(.horizontal, 20)
-
-            Spacer(minLength: 40)
-        }
-        .frame(maxWidth: .infinity)
-        .frame(minHeight: 460)
-    }
-}
-
-// MARK: - 气泡
-
-struct LabBubbleRow: View {
+/// 一条消息。
+///
+/// - AI：左侧，**无气泡**，文字直接浮在画布上，左侧留 2pt 角色色竖线作为"说话人"标记
+/// - 用户：右侧，角色色气泡
+struct LabMessageRow: View {
     let message: LabMessage
     let characterName: String
     let characterColor: Color
@@ -205,39 +140,112 @@ struct LabBubbleRow: View {
     let isLastOfGroup: Bool
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 8) {
+        HStack(alignment: .top, spacing: 0) {
             if message.isFromUser {
-                Spacer(minLength: 60)
+                Spacer(minLength: 56)
+                userBubble
+                Color.clear.frame(width: 2)
             } else {
-                // 组头显示头像，组内留白（系统「信息」的做法）
-                if isFirstOfGroup {
-                    LabAvatar(name: characterName, size: 28, color: characterColor)
-                } else {
-                    Color.clear.frame(width: 28, height: 1)
-                }
+                aiText
+                Spacer(minLength: 32)
+            }
+        }
+        .padding(.horizontal, LabTheme.pageMargin)
+        .padding(.top, isFirstOfGroup ? 18 : 6)
+    }
+
+    private var userBubble: some View {
+        Text(message.text)
+            .font(LabTheme.body)
+            .foregroundStyle(.white.opacity(0.96))
+            .lineSpacing(3)
+            .padding(.horizontal, 15)
+            .padding(.vertical, 11)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(characterColor.opacity(0.55))
+            )
+    }
+
+    private var aiText: some View {
+        HStack(alignment: .top, spacing: 10) {
+            // 组头显示头像；组内用同宽占位保持对齐
+            if isFirstOfGroup {
+                LabAvatar(name: characterName, size: 26, color: characterColor)
+                    .padding(.top, 2)
+            } else {
+                Color.clear.frame(width: 26, height: 1)
             }
 
             Text(message.text)
-                .font(.body)
-                .foregroundStyle(message.isFromUser ? .white : .primary)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(
-                    message.isFromUser
-                        ? characterColor
-                        : Color(uiColor: .secondarySystemGroupedBackground),
-                    in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-                )
-
-            if message.isFromUser {
-                Color.clear.frame(width: 4)
-            } else {
-                Spacer(minLength: 60)
-            }
+                .font(LabTheme.body)
+                .foregroundStyle(LabTheme.textPrimary)
+                .lineSpacing(4)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, 20)
-        .padding(.top, isFirstOfGroup ? 8 : 2)
-        .padding(.bottom, isLastOfGroup ? 4 : 0)
+    }
+}
+
+// MARK: - 空态
+
+struct LabEmptyChat: View {
+    let conversation: LabConversation
+
+    private let prompts = ["在吗？", "今天过得怎么样？", "给我讲件你今天遇到的小事"]
+
+    var body: some View {
+        VStack(spacing: 24) {
+            Spacer(minLength: 48)
+
+            LabAvatar(
+                name: conversation.name,
+                size: 64,
+                color: LabTheme.characterColor(conversation.name)
+            )
+
+            VStack(spacing: 6) {
+                Text(conversation.name)
+                    .font(LabTheme.heroFont(24))
+                    .foregroundStyle(LabTheme.textPrimary)
+                Text("还没聊过。说点什么开始吧。")
+                    .font(LabTheme.subhead)
+                    .foregroundStyle(LabTheme.textTertiary)
+            }
+
+            VStack(spacing: 8) {
+                ForEach(Array(prompts.enumerated()), id: \.offset) { _, prompt in
+                    Button {
+                        // 占位
+                    } label: {
+                        HStack(spacing: 10) {
+                            Text(prompt)
+                                .font(LabTheme.body)
+                                .foregroundStyle(LabTheme.textPrimary)
+                            Spacer(minLength: 0)
+                            Image(systemName: "arrow.up.right")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(LabTheme.textTertiary)
+                        }
+                        .padding(.horizontal, LabTheme.cardPadding)
+                        .padding(.vertical, 15)
+                        .background(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .fill(LabTheme.card)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        .strokeBorder(LabTheme.cardStroke, lineWidth: 1)
+                                )
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, LabTheme.pageMargin)
+
+            Spacer(minLength: 48)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(minHeight: 480)
     }
 }
 
@@ -248,17 +256,16 @@ struct LabTimeDivider: View {
 
     var body: some View {
         Text(LabTimeText.relative(date))
-            .font(.caption2)
-            .foregroundStyle(.tertiary)
-            .padding(.top, 16)
-            .padding(.bottom, 6)
+            .font(LabTheme.meta)
+            .foregroundStyle(LabTheme.textTertiary)
             .frame(maxWidth: .infinity)
+            .padding(.top, 24)
+            .padding(.bottom, 4)
     }
 }
 
 // MARK: - typing
 
-/// 三个点依次呼吸。`reduceMotion` 时为静止的三点。
 struct LabTypingIndicator: View {
     let color: Color
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -269,15 +276,9 @@ struct LabTypingIndicator: View {
             ForEach(0..<3) { index in
                 Circle()
                     .fill(color.opacity(opacity(for: index)))
-                    .frame(width: 7, height: 7)
+                    .frame(width: 6, height: 6)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .background(
-            Color(uiColor: .secondarySystemGroupedBackground),
-            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-        )
         .onAppear {
             guard !reduceMotion else { return }
             withAnimation(.easeInOut(duration: 1.0).repeatForever(autoreverses: true)) {
@@ -289,8 +290,8 @@ struct LabTypingIndicator: View {
     private func opacity(for index: Int) -> Double {
         guard !reduceMotion else { return 0.5 }
         return phase == 0
-            ? (index == 0 ? 0.9 : 0.3)
-            : (index == 2 ? 0.9 : 0.3)
+            ? (index == 0 ? 0.9 : 0.25)
+            : (index == 2 ? 0.9 : 0.25)
     }
 }
 
@@ -308,39 +309,44 @@ struct LabComposer: View {
     }
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 8) {
+        HStack(alignment: .bottom, spacing: 10) {
             Button {
-                // 实验室占位
+                // 占位
             } label: {
                 Image(systemName: "plus")
-                    .font(.system(size: 20, weight: .regular))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 32, height: 32)
-                    .contentShape(Rectangle())
+                    .font(.system(size: 18, weight: .light))
+                    .foregroundStyle(LabTheme.textSecondary)
+                    .frame(width: 36, height: 36)
+                    .background(Circle().fill(LabTheme.card))
+                    .overlay(Circle().strokeBorder(LabTheme.cardStroke, lineWidth: 1))
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
 
-            TextField("发消息", text: $draft, axis: .vertical)
-                .font(.body)
+            TextField("", text: $draft, prompt: Text("说点什么…").foregroundStyle(LabTheme.textTertiary), axis: .vertical)
+                .font(LabTheme.body)
+                .foregroundStyle(LabTheme.textPrimary)
                 .lineLimit(1...5)
-                .textFieldStyle(.plain)
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 16)
                 .padding(.vertical, 10)
                 .background(
-                    Color(uiColor: .secondarySystemGroupedBackground),
-                    in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .fill(LabTheme.card)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                .strokeBorder(LabTheme.cardStroke, lineWidth: 1)
+                        )
                 )
                 .focused($focused)
                 .submitLabel(.send)
 
             Button(action: onSend) {
                 Image(systemName: "arrow.up")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 32, height: 32)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(canSend ? LabTheme.canvas : LabTheme.textTertiary)
+                    .frame(width: 36, height: 36)
                     .background(
-                        canSend ? characterColor : Color(uiColor: .systemGray3),
-                        in: Circle()
+                        Circle().fill(canSend ? characterColor : LabTheme.card)
                     )
                     .animation(.easeOut(duration: 0.2), value: canSend)
             }
@@ -349,16 +355,17 @@ struct LabComposer: View {
             .frame(width: 44, height: 44)
             .accessibilityLabel("发送")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+        .padding(.bottom, 6)
         .background {
             Rectangle()
-                .fill(.bar)
+                .fill(LabTheme.canvas.opacity(0.94))
                 .ignoresSafeArea(edges: .bottom)
         }
         .overlay(alignment: .top) {
             Rectangle()
-                .fill(Color(uiColor: .separator))
+                .fill(Color.white.opacity(0.05))
                 .frame(height: 0.5)
         }
     }
