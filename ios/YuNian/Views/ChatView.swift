@@ -1419,6 +1419,10 @@ struct CompanionAvatar: View {
     var size: CGFloat = 40
 
     var body: some View {
+        // ⚠️ 顺序很重要：先 `frame` 定尺寸，再 `scaledToFill`，
+        // 最后 `clipShape`。若把 `scaledToFill` 写在 `frame` 之前，
+        // 图片会按原始尺寸（这里是 1080×1033）撑开，再被 `frame` 裁掉——
+        // 在列表行里表现为"头像区域是空的"，而 `UIImage(named:)` 明明返回了图片。
         Group {
             if let asset = AvatarResolver.assetName(for: avatarURL) {
                 Image(asset)
@@ -1438,6 +1442,7 @@ struct CompanionAvatar: View {
         }
         .frame(width: size, height: size)
         .clipShape(Circle())
+        .contentShape(Circle())
         .accessibilityHidden(true)
     }
 
