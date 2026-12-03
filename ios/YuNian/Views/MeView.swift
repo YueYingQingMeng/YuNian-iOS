@@ -132,13 +132,15 @@ struct MeView: View {
     /// 页头改回系统大标题后，把它们都收进这张卡 —— 它本来就是这一页的身份位。
     private var profileCard: some View {
         let c = YNTheme.palette(scheme)
+        // 与系统「设置 → Apple 账户」同构：**头像 + 名字 + 一行状态**，
+        // 不再把版本号、渠道状态、损坏提示全堆在这里（那是设置页的行，不是卡片的活）。
         return Section {
-            HStack(spacing: YNTheme.Space.md) {
+            HStack(spacing: 16) {
                 YNAvatarHalo(avatarURL: nil,
                              name: ownerName.isEmpty ? "我" : ownerName,
-                             size: 64)
+                             size: 60)
 
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 3) {
                     // 内联编辑而不是跳页：只有一个字段，开一屏是多余的。
                     TextField("你的称呼", text: $ownerName)
                         .font(.title3.weight(.semibold))
@@ -148,35 +150,36 @@ struct MeView: View {
                         .onSubmit { saveOwnerName() }
                         .accessibilityLabel("你的称呼")
 
-                    Text(ownerName.isEmpty ? "角色会用它称呼你（留空则不下发）" : "点一下可以改")
-                        .font(.caption)
-                        .foregroundStyle(c.textTertiary)
-
-                    if let ownerNameNotice {
-                        Text(ownerNameNotice)
-                            .font(.caption2)
-                            .foregroundStyle(c.warning)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    if canResetStoredOwnerName {
-                        Button("清除损坏的称呼并重设") { resetStoredOwnerName() }
-                            .font(.caption)
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .tint(c.warning)
-                    }
-
-                    // 状态与版本（原来在自绘页头上）
-                    Text(channelReady ? "渠道已就绪 · \(Self.versionText)"
-                                      : "还没有可用渠道 —— 先在「模型渠道」里配一条")
-                        .font(.caption2)
-                        .foregroundStyle(channelReady ? c.textTertiary : c.warning)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(ownerName.isEmpty ? "角色会用它称呼你" : "点一下可以改")
+                        .font(.subheadline)
+                        .foregroundStyle(c.textSecondary)
                 }
             }
-            .padding(.vertical, YNTheme.Space.sm)
-            .listRowBackground(Color.clear)
+            .padding(.vertical, 4)
+
+            // 状态行单独一行（设置页的做法），不挤在身份区里。
+            if !channelReady {
+                Label {
+                    Text("还没有可用渠道 —— 先在「模型渠道」里配一条")
+                        .font(.footnote)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.footnote)
+                }
+                .foregroundStyle(c.warning)
+            }
+
+            if let ownerNameNotice {
+                Text(ownerNameNotice)
+                    .font(.footnote)
+                    .foregroundStyle(c.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if canResetStoredOwnerName {
+                Button("清除损坏的称呼并重设") { resetStoredOwnerName() }
+                    .font(.footnote)
+            }
         }
     }
 

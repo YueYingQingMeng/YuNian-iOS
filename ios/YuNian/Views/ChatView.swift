@@ -437,40 +437,61 @@ private struct ChatViewContent: View {
     /// 我们不知道这个角色的世界观，编造"符合人设"的开场语只会出戏。
     @ViewBuilder
     private func openingState(colors c: YNTheme.Palette) -> some View {
-        VStack(spacing: YNTheme.Space.lg) {
+        VStack(spacing: YNTheme.Space.xl) {
+            // 圆形头像（系统「信息」的做法，无光晕）
             YNAvatarHalo(avatarURL: model.companion?.avatarUrl,
                          name: model.companion?.name ?? "对话",
-                         size: 84)
+                         size: 72)
 
-            VStack(spacing: YNTheme.Space.xs) {
+            VStack(spacing: 6) {
                 Text(model.companion?.name ?? "对方")
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(c.textPrimary)
-                Text("还没聊过。说点什么开始吧 —— 或者从下面挑一句。")
+                Text("还没聊过。说点什么开始吧。")
                     .font(.subheadline)
                     .foregroundStyle(c.textSecondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 300)
             }
 
-            VStack(spacing: YNTheme.Space.sm) {
-                ForEach(Self.openingPrompts, id: \.self) { prompt in
+            // 开场语用系统分组列表的卡片样式（不是自造胶囊）。
+            VStack(spacing: 0) {
+                ForEach(Array(Self.openingPrompts.enumerated()), id: \.offset) { index, prompt in
                     Button {
                         // 直接发送：点了还要再点一次发送键，等于把两步做成一步半
                         model.draft = prompt
                         model.sendText()
                     } label: {
-                        Text(prompt)
-                            .font(.subheadline)
-                            .foregroundStyle(c.textPrimary)
-                            .padding(.horizontal, YNTheme.Space.lg)
-                            .padding(.vertical, YNTheme.Space.sm)
-                            .background(c.surface, in: Capsule())
+                        HStack(spacing: YNTheme.Space.md) {
+                            Image(systemName: "bubble.left")
+                                .font(.body)
+                                .foregroundStyle(c.accent)
+                            Text(prompt)
+                                .font(.body)
+                                .foregroundStyle(c.textPrimary)
+                                .multilineTextAlignment(.leading)
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(c.textTertiary)
+                        }
+                        .padding(.horizontal, YNTheme.Space.lg)
+                        .padding(.vertical, 14)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+
+                    if index < Self.openingPrompts.count - 1 {
+                        Divider()
+                            .padding(.leading, YNTheme.Space.lg + 28)
+                    }
                 }
             }
-            .padding(.top, YNTheme.Space.xs)
+            .background(
+                c.surface,
+                in: RoundedRectangle(cornerRadius: YNTheme.Radius.container, style: .continuous)
+            )
+            .frame(maxWidth: 340)
         }
         .padding(.horizontal, YNTheme.Space.xl)
         .frame(maxWidth: .infinity)
