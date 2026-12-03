@@ -1677,6 +1677,19 @@ private struct ChatComposer: View {
         }
         .padding(.horizontal, YNTheme.Space.lg)
         .padding(.vertical, YNTheme.Space.sm)
+        // 系统输入栏的做法：材质底 + 顶部分隔线（与「信息」App 一致）。
+        // 用 `bar` 材质而不是自绘半透明色 —— 它会随滚动内容做模糊，
+        // 且自动响应 Reduce Transparency。
+        .background {
+            Rectangle()
+                .fill(.bar)
+                .ignoresSafeArea(edges: .bottom)
+        }
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(colors.separator)
+                .frame(height: 0.5)
+        }
     }
 
 
