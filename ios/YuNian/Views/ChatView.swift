@@ -1195,8 +1195,28 @@ private struct MessageBubble: View {
             get: { videoTarget },
             set: { videoTarget = $0 }
         )) { target in
-            VideoPlayer(player: AVPlayer(url: target.url))
-                .ignoresSafeArea()
+            // ⚠️ 必须自己给关闭入口：`fullScreenCover` 默认不能用下滑退出，
+            // 而 AVKit 的 VideoPlayer 控制层里也没有「关闭」——
+            // 之前点开视频后只能杀 App 才能退出去（第 254 轮实测）。
+            ZStack(alignment: .topLeading) {
+                Color.black.ignoresSafeArea()
+                VideoPlayer(player: AVPlayer(url: target.url))
+                    .ignoresSafeArea()
+                Button {
+                    videoTarget = nil
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 36, height: 36)
+                        .background(.black.opacity(0.45), in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, 16)
+                .padding(.top, 8)
+                .accessibilityLabel("关闭视频")
+            }
         }
     }
 
@@ -1524,6 +1544,9 @@ private struct ChatComposer: View {
                             model.reportError("录音保存失败")
                             return
                         }
+                        // 音频已经读进内存，发送时会复制到 attachments；
+                        // 临时文件留着只会变成孤儿（第 254 轮）。
+                        try? FileManager.default.removeItem(at: url)
                         // 松手即发：先挂附件再走与图片完全相同的发送路径。
                         model.pendingAttachment = attachment
                         model.sendText()

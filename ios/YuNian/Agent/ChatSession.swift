@@ -68,7 +68,8 @@ final class ChatSession: ObservableObject {
         /// 与 `audioURL` 同一条约定：**显式字段**，不靠文本反推。
         /// 视频字节在 `attachments/` 里（`saveAttachment` 拷文件落盘，
         /// 几十 MB 不过一次 RAM），`messages.content` 只放用户配的文字
-        /// （可以没有）。展示层据此渲染视频气泡（首帧 + 播放入口）。
+        /// （可以没有）。展示层据此渲染视频气泡（播放卡片 + 全屏播放入口；
+        /// 当前不做首帧缩略图，避免每个气泡常驻解码器与内存）。
         var videoURL: URL?
         /// 视频时长（秒）。发送时从落盘后的文件读（见 `mediaDuration`），
         /// 取不到就是 nil —— 气泡显示不带时长的图标块，而不是假装 0 秒。
@@ -1574,6 +1575,25 @@ final class ChatSession: ObservableObject {
                                           imageData: data,
                                           imagePrompt: r.searchContent,
                                           timestamp: stamp,
+                                          turnId: r.turnId,
+                                          storedId: r.messageId))
+                    continue
+                }
+            }
+
+            // 语音消息（第 254 轮）：与视频同理，从 linkString 读回文件 URL。
+            // ⚠️ 之前漏了 AUDIO —— 录音刚发完能在内存里播，但重启后
+            // `audioURL` 丢失，气泡退化成一个空的紫色小方块（A11 复测暴露）。
+            // 读不到文件时退回文本，消息本身不丢。
+            if r.type.uppercased() == Self.audioType,
+               let linkString = r.linkString, !linkString.isEmpty {
+                let link = Self.attachmentURL(forLink: linkString)
+                if FileManager.default.fileExists(atPath: link.path) {
+                    loaded.append(Message(role: r.isFromUser ? .user : .assistant,
+                                          text: r.content,
+                                          timestamp: stamp,
+                                          audioURL: link,
+                                          audioDuration: Self.mediaDuration(from: link),
                                           turnId: r.turnId,
                                           storedId: r.messageId))
                     continue

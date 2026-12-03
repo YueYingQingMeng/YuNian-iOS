@@ -164,12 +164,25 @@ final class VoiceRecorder: NSObject, ObservableObject {
 
     /// 取消（丢弃录音）。
     func cancel() {
-        if case .recorded(let url, _) = state {
-            try? FileManager.default.removeItem(at: url)
+        // 录音开始前的竞态：权限框还没回、recorder 还没建好时用户就取消了。
+        // 记下意图，让 start() 建好 recorder 后立刻停掉。
+        if isStarting, recorder == nil {
+            stopRequestedWhileStarting = true
         }
-        recorder?.stop()
+
+        // ⚠️ 第 254 轮：`.recording` 状态下取消也要删临时文件。
+        // 之前只处理 `.recorded`，取消一次就在 tmp 里留一个几百 KB 的孤儿 m4a。
+        var urlsToDelete: [URL] = []
+        if case .recorded(let url, _) = state { urlsToDelete.append(url) }
+        if let recorder {
+            urlsToDelete.append(recorder.url)
+            recorder.stop()
+        }
         recorder = nil
         stopMetering()
+        for url in urlsToDelete {
+            try? FileManager.default.removeItem(at: url)
+        }
         state = .idle
         elapsed = 0
         level = 0

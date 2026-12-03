@@ -34,15 +34,33 @@ struct VoiceRecordBar: View {
 
     var body: some View {
         HStack(spacing: YNTheme.Space.sm) {
-            if case .recording = recorder.state {
-                recordingIndicator
-            } else {
+            ZStack {
+                // ⚠️ 按钮必须**一直留在视图树里**（第 254 轮真锤的 Bug）：
+                // 录音一开始就用 if/else 把按钮换成录音指示器，正在跟踪的
+                // DragGesture 会随视图一起被移除，松手时 onEnded 永远不执行 ——
+                // 表现为「松手还在录」，一直录到 60 秒上限。
+                // 所以这里用透明度藏起来，视图身份保持稳定，手势才能收到松手。
                 holdToTalkButton
+                    .opacity(isRecording ? 0 : 1)
+                if isRecording {
+                    recordingIndicator
+                }
             }
         }
         .padding(.horizontal, YNTheme.Space.lg)
         .padding(.vertical, YNTheme.Space.sm)
         .background(colors.background)
+        // 发送统一走状态变化：手动松手、60 秒自动停都会进入 .recorded，
+        // 只在这里发一次，避免两条路径各发一次或都漏发。
+        .onChange(of: recorder.state) { _, new in
+            guard case .recorded(let url, let duration) = new else { return }
+            onFinish(url, duration)
+        }
+    }
+
+    private var isRecording: Bool {
+        if case .recording = recorder.state { return true }
+        return false
     }
 
     // MARK: - 按住说话
@@ -69,15 +87,18 @@ struct VoiceRecordBar: View {
                     }
                     .onEnded { _ in
                         isPressing = false
-                        if dragOffset < -cancelThreshold {
+                        let cancelled = dragOffset < -cancelThreshold
+                        dragOffset = 0
+                        if cancelled {
                             recorder.cancel()
                             onCancel()
-                        } else if let result = recorder.stop() {
-                            onFinish(result.url, result.duration)
-                        } else {
+                        } else if recorder.stop() == nil {
+                            // 没录成（松手太快 / 麦克风没起来）→ 退出录音模式，
+                            // 别把用户停在一条空的录音条上。
                             onCancel()
                         }
-                        dragOffset = 0
+                        // 录成了：stop() 会把状态切到 .recorded，
+                        // 交给 body 上的 onChange 统一发送。
                     }
             )
             .accessibilityLabel("按住录音")
