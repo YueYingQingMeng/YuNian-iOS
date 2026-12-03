@@ -76,6 +76,7 @@ GATES: list[tuple[str, list[str], bool]] = [
     ("配置 JSON 键对齐", [], False),
     ("语义检测规则对齐", [], False),
     ("PARTNER 路径自洽（V9）", [], False),
+    ("装饰层尺寸", [], False),
 ]
 
 SCRIPT_BY_INDEX = [
@@ -97,6 +98,8 @@ SCRIPT_BY_INDEX = [
     "verify_signing_payload_contract.py", "verify_client_id_extraction.py",
     "verify_config_json_keys.py", "verify_semantic_rules_fresh.py",
     "verify_partner_path_consistency.py",
+    # 第 262 轮：装饰层不得用会撑破布局的固定大尺寸（DESIGN.md §3.2 的真机事故）
+    "verify_decoration_layout.py",
 ]
 
 SLOW = {"SQLite 建库与 FTS", "SQL 对真实 schema", "内容过滤金标", "Java 正则复核过滤金标"}
