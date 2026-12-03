@@ -197,6 +197,38 @@ targets:
           - "@executable_path/../../Frameworks"
         TARGETED_DEVICE_FAMILY: "1,2"
 
+  # ── 设计实验室（第 261 轮）──────────────────────────────────────
+  #
+  # ## 为什么单独建一个 App
+  # 生产 App 有 600+ 测试、数据库、Rust 引擎、几十个页面。
+  # 在里面试视觉，每改一次都要跑全套测试、还要担心碰坏逻辑。
+  #
+  # 这里**只有视觉**：假数据 + 真 SwiftUI + 真系统组件。
+  # 装到模拟器里点，手感就是最终效果 —— 确认后再移植回生产代码。
+  #
+  # ## 不会进 Release
+  # 独立 Bundle ID、独立 scheme；生产构建不依赖它。
+  YuNianDesignLab:
+    type: application
+    platform: iOS
+    sources:
+      - path: YuNianDesignLab
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.bb0813.yunian.designlab
+        PRODUCT_NAME: 予念设计实验室
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: 予念实验室
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.9"
+        SWIFT_STRICT_CONCURRENCY: minimal
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        # 只支持 arm64（与主工程一致，见 settings.base 的说明）
+        ONLY_ACTIVE_ARCH: YES
+
 # ── 测试策略 ────────────────────────────────────────────────────
 # 当前只有一组测试，但它是跨端一致性里风险最高的那个组件：
 # MessageSearchTokenizerTests 用**金标向量**锁死 token 格式
