@@ -135,10 +135,12 @@ struct SkillLibraryView: View {
                     .foregroundStyle(skill.enabled ? c.textPrimary : c.textTertiary)
                 if !skill.enabled {
                     Text("已禁用")
-                        .font(.caption2)
+                        .font(.caption2.weight(.medium))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(c.surface, in: Capsule())
+                        // 系统做法：状态标签用 quaternary 填充 + 小圆角，
+                        // 不用胶囊（胶囊是 Android 习惯，iOS 里留给真正的按钮）
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                         .foregroundStyle(c.textTertiary)
                 }
             }

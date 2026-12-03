@@ -166,10 +166,12 @@ struct WorldbookLibraryView: View {
                     .foregroundStyle(book.enabled ? c.textPrimary : c.textTertiary)
                 if book.id == activeBook?.id {
                     Text("生效中")
-                        .font(.caption2)
+                        .font(.caption2.weight(.medium))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(c.surface, in: Capsule())
+                        // 系统做法：状态标签用 quaternary 填充 + 小圆角，
+                        // 不用胶囊（胶囊是 Android 习惯，iOS 里留给真正的按钮）
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                         .foregroundStyle(c.accent)
                 }
             }
@@ -411,9 +413,9 @@ struct WorldbookDetailView: View {
             HStack(spacing: YNTheme.Space.xs) {
                 Text("#\(entry.order)").font(.caption.monospacedDigit()).foregroundStyle(c.textTertiary)
                 if entry.constant {
-                    Text("常驻").font(.caption2)
+                    Text("常驻").font(.caption2.weight(.medium))
                         .padding(.horizontal, 5).padding(.vertical, 1)
-                        .background(c.surface, in: Capsule())
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                         .foregroundStyle(c.textSecondary)
                 } else if entry.keys.isEmpty {
                     Text("无关键词").font(.caption2).foregroundStyle(c.warning)
