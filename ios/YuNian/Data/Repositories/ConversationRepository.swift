@@ -50,6 +50,14 @@ struct ConversationRepository {
         var avatarUrl: String?
         /// 最后一条消息正文（已截到 100 字符）。nil = 从未聊过。
         var lastMessage: String?
+        /// 最后一条消息的**类型**（`TEXT` / `IMAGE` / `VIDEO` / `AUDIO` / `STICKER`）。
+        ///
+        /// ## 为什么需要它
+        /// 图片/视频/语音消息的 `content` 是**空串**（内容在 `linkString` 里）。
+        /// 列表只取 `content` 时，这些消息的预览就是空白 ——
+        /// 用户看到"一行没有任何内容"，像是数据丢了。
+        /// 有类型才能显示「[图片]」「[语音]」这类标签。
+        var lastMessageType: String?
         var lastMessageAt: Int64?
         /// 是否来自用户（副标题是否要加"我："前缀由 UI 决定）。
         var lastMessageFromUser: Bool = false
@@ -67,7 +75,20 @@ struct ConversationRepository {
         var id: Int64 { companionId }
 
         /// 列表副标题：最后消息，或 Kotlin 的兜底文案（HomeScreen.kt:538）。
+        ///
+        /// ## 非文本消息
+        /// 图片/视频/语音/表情的 `content` 是空串，内容在 `linkString`。
+        /// 直接显示空串会让整行看起来"没有内容"—— 这里按类型给出标签，
+        /// 与系统「信息」的「[照片]」「[语音]」一致。
         var preview: String {
+            let type = (lastMessageType ?? "TEXT").uppercased()
+            switch type {
+            case "IMAGE":  return "[图片]"
+            case "VIDEO":  return "[视频]"
+            case "AUDIO":  return "[语音]"
+            case "STICKER": return "[表情]"
+            default: break
+            }
             guard let lastMessage, !lastMessage.isEmpty else {
                 return "还没有聊天记录，开始聊天吧"
             }
@@ -101,13 +122,14 @@ struct ConversationRepository {
                     c.avatarUrl     AS avatarUrl,
                     c.intimacy      AS intimacy,
                     last.content    AS lastContent,
+                    last.msgType    AS lastType,
                     last.ts         AS lastTs,
                     last.fromUser   AS lastFromUser,
                     cnt.n           AS messageCount
                 FROM companions c
                 LEFT JOIN (
                     SELECT m.conversationId, m.timestamp AS ts, m.isFromUser AS fromUser,
-                           b.content AS content,
+                           b.content AS content, m.type AS msgType,
                            ROW_NUMBER() OVER (
                                PARTITION BY m.conversationId
                                ORDER BY m.timestamp DESC, m.id DESC
@@ -141,6 +163,7 @@ struct ConversationRepository {
                     name: r["name"] as String? ?? "",
                     avatarUrl: r["avatarUrl"] as String?,
                     lastMessage: (r["lastContent"] as String?).map { String($0.prefix(100)) },
+                    lastMessageType: r["lastType"] as String?,
                     lastMessageAt: r["lastTs"] as Int64?,
                     lastMessageFromUser: (r["lastFromUser"] as Int? ?? 0) != 0,
                     hasUnread: false,
