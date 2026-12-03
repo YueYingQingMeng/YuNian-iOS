@@ -384,75 +384,65 @@ private struct ConversationRow: View {
 
     var body: some View {
         let c = YNTheme.palette(scheme)
+        // 与「信息」App 的行结构对齐：
+        //   头像 · 名字 / 预览 ················ 时间 + 未读蓝点
         HStack(spacing: YNTheme.Space.md) {
             YNAvatarHalo(avatarURL: row.avatarUrl, name: row.name,
-                         size: 52, unread: showsUnread)
+                         size: 48, unread: showsUnread)
 
-            VStack(alignment: .leading, spacing: 3) {
-                // 未读：**加粗 + 暖色圆点**（不只靠颜色 —— T6）。免打扰的行不画
-                HStack(spacing: 6) {
-                    if showsUnread {
-                        Circle()
-                            .fill(c.warm)
-                            .frame(width: 7, height: 7)
-                            .accessibilityHidden(true)
-                    }
-                    Text(row.name)
-                        .font(.body.weight(showsUnread ? .semibold : .regular))
-                        .foregroundStyle(c.textPrimary)
-                        .lineLimit(1)
-                }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.name)
+                    .font(.body)
+                    .fontWeight(showsUnread ? .semibold : .regular)
+                    .foregroundStyle(c.textPrimary)
+                    .lineLimit(1)
 
                 Text(row.lastMessageFromUser ? "我：\(row.preview)" : row.preview)
                     .font(.subheadline)
-                    .foregroundStyle(showsUnread ? c.textSecondary : c.textTertiary)
+                    .foregroundStyle(c.textSecondary)
                     .lineLimit(1)
             }
-            // ⚠️ 第 222 轮（真机截图驱动）：
-            // 左列必须**主动吸收剩余宽度**。之前这里用的是 `Spacer(minLength:)`，
-            // 而右列又写了 `.fixedSize(horizontal: true)` —— 两者叠加会让整行
-            // 需求宽度**超过屏幕**，SwiftUI 于是把内容居中并**两侧一起裁掉**：
-            // 标题被切掉第一个字（「对话」→「舌」）、右列时间与条数也被切。
-            // 正确形状：中间可伸缩列 maxWidth: .infinity，右列靠 layoutPriority 保尺寸。
+            // 中间列吸收剩余宽度，右列靠 layoutPriority 保尺寸。
+            // （第 222 轮真机教训：曾因 Spacer + fixedSize 叠加导致整行超宽、
+            //  内容被居中裁掉，标题缺第一个字。）
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            // 右列：时间 + 条数（**竖排**）。
-            //
-            // ⚠️ 第 220 轮把这个数字**放回来了，但换了位置**：苏晚瑄反馈过
-            // 「条数跟在预览文字后面很怪」—— 根因是它和预览挤同一行、被挤成竖排。
-            // 借 Aru 的做法放到右侧固定列（那里宽度不受预览影响）。
-            VStack(alignment: .trailing, spacing: 4) {
-                // 置顶 / 免打扰的静态标记（操作在长按菜单，图标只负责"能看出来"；
-                // 放右列而不挤名字区 —— 那是第 222 轮踩过宽度坑的地方）
-                if isPinned {
-                    Image(systemName: "pin.fill")
-                        .font(.caption2)
-                        .foregroundStyle(c.textTertiary)
+            // 右列：时间在上，未读蓝点在下 —— 信息 App 的做法。
+            // 未读**不只靠颜色**：名字加粗 + 蓝点，两个线索并存（T6）。
+            VStack(alignment: .trailing, spacing: 6) {
+                HStack(spacing: 4) {
+                    if isPinned {
+                        Image(systemName: "pin.fill")
+                            .font(.caption2)
+                            .foregroundStyle(c.textTertiary)
+                            .accessibilityHidden(true)
+                    }
+                    if isMuted {
+                        Image(systemName: "bell.slash")
+                            .font(.caption2)
+                            .foregroundStyle(c.textTertiary)
+                            .accessibilityHidden(true)
+                    }
+                    if let timestamp = row.lastMessageAt {
+                        Text(Self.timeString(timestamp))
+                            .font(.footnote)
+                            .foregroundStyle(c.textTertiary)
+                            .monospacedDigit()
+                    }
+                }
+
+                if showsUnread {
+                    // 信息 App 的未读标记：实心圆点，不是数字角标
+                    //（数字留给 App 图标角标那种真正的计数场景）。
+                    Circle()
+                        .fill(c.accent)
+                        .frame(width: 10, height: 10)
                         .accessibilityHidden(true)
-                }
-                if isMuted {
-                    Image(systemName: "bell.slash")
-                        .font(.caption2)
-                        .foregroundStyle(c.textTertiary)
-                        .accessibilityHidden(true)
-                }
-                if let timestamp = row.lastMessageAt {
-                    Text(Self.timeString(timestamp))
-                        .font(.caption)
-                        .foregroundStyle(c.textTertiary)
-                        .monospacedDigit()
-                }
-                if row.messageCount > 0 {
-                    Text("\(row.messageCount) 条")
-                        .font(.caption2)
-                        .foregroundStyle(c.textTertiary)
-                        .monospacedDigit()
                 }
             }
-            // 优先满足右列（它很短且不该被压缩），中间列再吃掉剩下的
             .layoutPriority(1)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 2)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Self.accessibilityLabel(row, isPinned: isPinned, isMuted: isMuted))

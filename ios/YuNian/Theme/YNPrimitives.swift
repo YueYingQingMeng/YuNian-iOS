@@ -48,42 +48,27 @@ struct YNCard<Content: View>: View {
     }
 }
 
-// MARK: - 头像光晕
+// MARK: - 头像
 
-/// 带光晕的圆角头像（**不是**纯圆 —— 见 `DESIGN.md` 对"千篇一律圆形头像"的取舍）。
+/// 头像（第 260 轮：改为系统圆形头像，去掉光晕）。
 ///
-/// 光晕颜色：有未读用 `warm`（暖色＝需要注意），否则用 `accent`（品牌色＝身份）。
-/// 这是"暖色只承担情感与注意"这条约定的具体落点。
+/// ## 为什么去掉光晕
+/// 旧版是「圆角方形 + 径向光晕」，属于自造装饰。iOS 的「信息」「通讯录」
+/// 一律用**圆形头像**，没有光晕 —— 未读靠行内蓝点表达，不靠头像发光。
+/// 光晕在系统底色上还会显得脏（径向渐变与 `systemGroupedBackground` 混色）。
+///
+/// 保留类型名与参数（`unread` 保留但不再影响外观），避免大范围改调用点。
 struct YNAvatarHalo: View {
     let avatarURL: String?
     let name: String
     var size: CGFloat = 52
+    /// 保留参数（调用点很多）；圆形头像不再用它改变外观。
     var unread: Bool = false
 
-    @Environment(\.colorScheme) private var scheme
-
     var body: some View {
-        let c = YNTheme.palette(scheme)
-        let halo = unread ? c.warm : c.accent
-        ZStack {
-            Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [halo.opacity(0.42), halo.opacity(0.10), .clear],
-                        center: .center, startRadius: size * 0.42, endRadius: size * 0.92
-                    )
-                )
-                .frame(width: size * 1.62, height: size * 1.62)
-
-            CompanionAvatar(avatarURL: avatarURL, name: name, size: size)
-                .clipShape(RoundedRectangle(cornerRadius: size * 0.34, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: size * 0.34, style: .continuous)
-                        .strokeBorder(unread ? halo.opacity(0.55) : c.separator, lineWidth: 1)
-                )
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
+        CompanionAvatar(avatarURL: avatarURL, name: name, size: size)
+            .clipShape(Circle())
+            .accessibilityHidden(true)
     }
 }
 
