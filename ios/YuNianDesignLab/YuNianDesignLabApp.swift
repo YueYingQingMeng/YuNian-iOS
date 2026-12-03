@@ -10,48 +10,10 @@ import SwiftUI
 /// 深色是"夜里的陪伴"，浅色是"白天的陪伴"，各自独立设计，不是反色。
 @main
 struct YuNianDesignLabApp: App {
-    init() {
-        LabAppearance.apply()
-    }
-
     var body: some Scene {
         WindowGroup {
             LabRootView()
         }
-    }
-}
-
-/// 系统控件的全局外观。
-///
-/// ## 为什么必须用 UIKit appearance proxy
-/// `.searchable` 生成的搜索框、`TabView` 的底栏，都是 UIKit 控件包装的。
-/// SwiftUI 修饰符改不动它们的**内部背景色**（试过 `.tint` / `toolbarBackground`，
-/// 搜索框在浅色下仍是系统灰）。只能在 App 启动时用 appearance 改一次。
-///
-/// ⚠️ 这里必须同时处理浅色与深色，否则切换外观后颜色不会跟着变。
-enum LabAppearance {
-    static func apply() {
-        // 搜索框：跟随画布底色，不用系统灰
-        let searchLight = LabTheme.lightElevated
-        let searchDark = LabTheme.darkSurface
-
-        UISearchBar.appearance().backgroundImage = UIImage()
-        UISearchBar.appearance().barTintColor = .clear
-
-        UITextField.appearance(whenContainedInInstancesOf: [UISearchBar.self])
-            .backgroundColor = UIColor { traits in
-                traits.userInterfaceStyle == .dark
-                    ? UIColor(searchDark)
-                    : UIColor(searchLight)
-            }
-        UITextField.appearance(whenContainedInInstancesOf: [UISearchBar.self])
-            .layer.cornerRadius = 10
-
-        // 标签栏：跟随画布
-        let tabAppearance = UITabBarAppearance()
-        tabAppearance.configureWithTransparentBackground()
-        UITabBar.appearance().standardAppearance = tabAppearance
-        UITabBar.appearance().scrollEdgeAppearance = tabAppearance
     }
 }
 

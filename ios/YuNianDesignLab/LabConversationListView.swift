@@ -1,13 +1,17 @@
 import SwiftUI
 
-/// 会话列表 —— 按 Prompt：**用 `List`，不自绘行**。
+/// 会话列表。
 ///
-/// 会话列表用 `.plain`，分隔线左缩进 80pt（头像 48 + 间距 16 + 边距 16）。
+/// ## 为什么用系统 `.insetGrouped` 而不是 `.plain` + 自绘行
+/// 上一版用 `.plain` + `listRowBackground` 手动换色，结果：
+/// 搜索框和标题被 UIKit appearance hack 弄丢、行背景变成刺眼纯白。
+/// 系统 `.insetGrouped` 自己处理分组卡片、圆角、分隔线、搜索框底色 ——
+/// 只需要 `scrollContentBackground(.hidden)` + 背景色就能融进画布。
 struct LabConversationListView: View {
     @ObservedObject var store: LabStore
     @State private var searchText = ""
+
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.labPeriod) private var period
 
     private var textPrimary: Color {
         scheme == .dark ? LabTheme.darkTextPrimary : LabTheme.lightTextPrimary
@@ -17,6 +21,9 @@ struct LabConversationListView: View {
     }
     private var textTertiary: Color {
         scheme == .dark ? LabTheme.darkTextTertiary : LabTheme.lightTextTertiary
+    }
+    private var rowBackground: Color {
+        scheme == .dark ? LabTheme.darkSurface : LabTheme.lightElevated
     }
 
     private var filtered: [LabConversation] {
@@ -40,33 +47,15 @@ struct LabConversationListView: View {
                         textTertiary: textTertiary
                     )
                 }
-                // 行背景用 elevated（浅色下更白），否则和页面底色几乎同色、没有层次
-                .listRowBackground(
-                    scheme == .dark ? LabTheme.darkSurface : LabTheme.lightElevated
-                )
-                .listRowSeparatorTint(
-                    scheme == .dark ? LabTheme.darkHairline : LabTheme.lightHairline
-                )
-                .listRowSeparator(.visible, edges: .bottom)
-                // 分隔线左缩进 80pt
-                .alignmentGuide(.listRowSeparatorLeading) { _ in 80 }
+                .listRowBackground(rowBackground)
             }
         }
-        .listStyle(.plain)
+        .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(LabBackground())
         .navigationTitle("消息")
         .navigationBarTitleDisplayMode(.large)
         .searchable(text: $searchText, prompt: "搜索")
-        // 导航栏与画布同色。⚠️ 必须按当前外观取色 ——
-        // 之前写死 `darkBG` + `.toolbarColorScheme(.dark)`，
-        // 浅色模式下导航栏变黑，与米色内容完全割裂。
-        .toolbarBackground(
-            scheme == .dark ? LabTheme.darkBG(period) : LabTheme.lightBG(period),
-            for: .navigationBar
-        )
-        .toolbarBackground(.visible, for: .navigationBar)
-        .toolbarColorScheme(scheme == .dark ? .dark : .light, for: .navigationBar)
     }
 }
 
