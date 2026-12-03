@@ -40,7 +40,10 @@ struct LabConversationListView: View {
                         textTertiary: textTertiary
                     )
                 }
-                .listRowBackground(Color.clear)
+                // 行背景用 elevated（浅色下更白），否则和页面底色几乎同色、没有层次
+                .listRowBackground(
+                    scheme == .dark ? LabTheme.darkSurface : LabTheme.lightElevated
+                )
                 .listRowSeparatorTint(
                     scheme == .dark ? LabTheme.darkHairline : LabTheme.lightHairline
                 )
@@ -55,10 +58,15 @@ struct LabConversationListView: View {
         .navigationTitle("消息")
         .navigationBarTitleDisplayMode(.large)
         .searchable(text: $searchText, prompt: "搜索")
-        // 导航栏与画布同色（否则浅色导航栏与暖褐内容割裂）
-        .toolbarBackground(LabTheme.darkBG(period), for: .navigationBar)
+        // 导航栏与画布同色。⚠️ 必须按当前外观取色 ——
+        // 之前写死 `darkBG` + `.toolbarColorScheme(.dark)`，
+        // 浅色模式下导航栏变黑，与米色内容完全割裂。
+        .toolbarBackground(
+            scheme == .dark ? LabTheme.darkBG(period) : LabTheme.lightBG(period),
+            for: .navigationBar
+        )
         .toolbarBackground(.visible, for: .navigationBar)
-        .toolbarColorScheme(.dark, for: .navigationBar)
+        .toolbarColorScheme(scheme == .dark ? .dark : .light, for: .navigationBar)
     }
 }
 
