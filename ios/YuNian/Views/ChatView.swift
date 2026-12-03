@@ -523,8 +523,17 @@ private struct ChatViewContent: View {
                     // 但实测观感反馈正是「没有使用欲望」，而第一屏就是它。
                     // 现在给：角色头像光晕 + 一句人话 + 三个可点的开场语
                     //（点了直接发出去，用户不用想第一句说什么）。
-                    openingState(colors: c)
-                        .padding(.top, max(viewportHeight * 0.18, 80))
+                    // 系统空态垂直居中（如「信息」无对话）。
+                    // 用 `containerRelativeFrame` 让内容在滚动容器里占满可用高度，
+                    // 内部再用 Spacer 居中 —— 不改变外层 ScrollView 结构。
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        openingState(colors: c)
+                        Spacer(minLength: 0)
+                    }
+                    .containerRelativeFrame(.vertical) { h, _ in
+                        max(h - 110, 380)
+                    }
                 } else if model.isSearchFiltering && visibleMessages.isEmpty {
                     // 搜了但没有命中 —— 必须给**明确反馈**，否则用户会以为搜索没工作。
                     // 用系统 `ContentUnavailableView.search`：与其它列表页同款，
