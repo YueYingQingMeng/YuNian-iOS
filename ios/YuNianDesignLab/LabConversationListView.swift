@@ -1,14 +1,23 @@
 import SwiftUI
 
-/// 会话列表 —— Aru 风格。
+/// 会话列表 —— 按 Prompt：**用 `List`，不自绘行**。
 ///
-/// ## 与系统 List 的区别
-/// - 不用 `List`：Aru 用**大留白 + 细边框卡片**，不是系统分组列表
-/// - 每段对话是一张卡，卡间 12pt
-/// - 大号轻字重标题「消息」，下面一行极小的元信息
+/// 会话列表用 `.plain`，分隔线左缩进 80pt（头像 48 + 间距 16 + 边距 16）。
 struct LabConversationListView: View {
     @ObservedObject var store: LabStore
     @State private var searchText = ""
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.labPeriod) private var period
+
+    private var textPrimary: Color {
+        scheme == .dark ? LabTheme.darkTextPrimary : LabTheme.lightTextPrimary
+    }
+    private var textSecondary: Color {
+        scheme == .dark ? LabTheme.darkTextSecondary : LabTheme.lightTextSecondary
+    }
+    private var textTertiary: Color {
+        scheme == .dark ? LabTheme.darkTextTertiary : LabTheme.lightTextTertiary
+    }
 
     private var filtered: [LabConversation] {
         guard !searchText.isEmpty else { return store.conversations }
@@ -19,88 +28,80 @@ struct LabConversationListView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: LabTheme.sectionGap) {
-                // 页头：大号轻字重标题 + 元信息
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("消息")
-                        .font(LabTheme.heroFont(32))
-                        .foregroundStyle(LabTheme.textPrimary)
-                    Text("\(store.conversations.count) 段对话 · \(LabTheme.timeGreeting())")
-                        .font(LabTheme.meta)
-                        .foregroundStyle(LabTheme.textTertiary)
+        List {
+            ForEach(filtered) { conversation in
+                NavigationLink {
+                    LabChatView(conversation: conversation)
+                } label: {
+                    LabConversationRow(
+                        conversation: conversation,
+                        textPrimary: textPrimary,
+                        textSecondary: textSecondary,
+                        textTertiary: textTertiary
+                    )
                 }
-                .padding(.horizontal, LabTheme.pageMargin)
-                .padding(.top, 8)
-
-                // 会话卡
-                VStack(spacing: 10) {
-                    ForEach(filtered) { conversation in
-                        NavigationLink {
-                            LabChatView(conversation: conversation)
-                        } label: {
-                            LabConversationCard(conversation: conversation)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, LabTheme.pageMargin)
-
-                Spacer(minLength: 24)
+                .listRowBackground(Color.clear)
+                .listRowSeparatorTint(
+                    scheme == .dark ? LabTheme.darkHairline : LabTheme.lightHairline
+                )
+                .listRowSeparator(.visible, edges: .bottom)
+                // 分隔线左缩进 80pt
+                .alignmentGuide(.listRowSeparatorLeading) { _ in 80 }
             }
         }
-        .background(LabCanvas())
-        .scrollIndicators(.hidden)
-        .toolbar(.hidden, for: .navigationBar)
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(LabBackground())
+        .navigationTitle("消息")
+        .navigationBarTitleDisplayMode(.large)
+        .searchable(text: $searchText, prompt: "搜索")
+        // 导航栏与画布同色（否则浅色导航栏与暖褐内容割裂）
+        .toolbarBackground(LabTheme.darkBG(period), for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)
     }
 }
 
-// MARK: - 会话卡
+// MARK: - 行
 
-struct LabConversationCard: View {
+struct LabConversationRow: View {
     let conversation: LabConversation
-    private var color: Color { LabTheme.characterColor(conversation.name) }
+    let textPrimary: Color
+    let textSecondary: Color
+    let textTertiary: Color
 
     var body: some View {
-        HStack(spacing: 14) {
-            LabAvatar(name: conversation.name, size: 46, color: color)
+        HStack(spacing: 12) {
+            LabAvatar(name: conversation.name, size: 48)
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(conversation.name)
-                        .font(LabTheme.cardTitle)
-                        .foregroundStyle(LabTheme.textPrimary)
-
-                    if conversation.unread {
-                        Circle()
-                            .fill(color)
-                            .frame(width: 6, height: 6)
-                    }
-                }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(conversation.name)
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(textPrimary)
 
                 Text(conversation.preview)
-                    .font(LabTheme.subhead)
-                    .foregroundStyle(LabTheme.textSecondary)
+                    .font(.system(size: 15))
+                    .foregroundStyle(textSecondary)
                     .lineLimit(1)
             }
 
             Spacer(minLength: 8)
 
-            Text(LabTimeText.relative(conversation.timestamp))
-                .font(LabTheme.meta)
-                .foregroundStyle(LabTheme.textTertiary)
-                .monospacedDigit()
+            VStack(alignment: .trailing, spacing: 6) {
+                Text(LabTimeText.relative(conversation.timestamp))
+                    .font(.system(size: 12))
+                    .foregroundStyle(textTertiary)
+                    .monospacedDigit()
+
+                if conversation.unread {
+                    Circle()
+                        .fill(textTertiary)
+                        .frame(width: 7, height: 7)
+                }
+            }
+            .frame(minHeight: 38, alignment: .top)
         }
-        .padding(.horizontal, LabTheme.cardPadding)
-        .padding(.vertical, 16)
-        .background(
-            RoundedRectangle(cornerRadius: LabTheme.cardRadius, style: .continuous)
-                .fill(LabTheme.card)
-                .overlay(
-                    RoundedRectangle(cornerRadius: LabTheme.cardRadius, style: .continuous)
-                        .strokeBorder(LabTheme.cardStroke, lineWidth: 1)
-                )
-        )
+        .padding(.vertical, 6)
     }
 }
 
