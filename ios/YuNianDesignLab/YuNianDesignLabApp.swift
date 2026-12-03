@@ -227,10 +227,19 @@ struct LabRootView: View {
         return []
     }()
 
+    /// 调试：`YN_LAB_SCREEN=me|contacts` 直接切到对应 tab。
+    @State private var initialTab: Int = {
+        switch ProcessInfo.processInfo.environment["YN_LAB_SCREEN"] {
+        case "me": return 2
+        case "contacts": return 1
+        default: return 0
+        }
+    }()
+
     var body: some View {
         ZStack {
             LabCanvas()
-            TabView {
+            TabView(selection: $initialTab) {
                 NavigationStack(path: $autoPath) {
                     LabConversationListView(store: store)
                         .navigationDestination(for: UUID.self) { id in
@@ -240,12 +249,15 @@ struct LabRootView: View {
                         }
                 }
                 .tabItem { Label("消息", systemImage: "bubble.left") }
+                .tag(0)
 
-                LabPlaceholderPage(title: "通讯录", icon: "person.2")
+                LabContactsView()
                     .tabItem { Label("通讯录", systemImage: "person.2") }
+                    .tag(1)
 
-                LabPlaceholderPage(title: "我", icon: "person.crop.circle")
+                LabMeView()
                     .tabItem { Label("我", systemImage: "person.crop.circle") }
+                    .tag(2)
             }
             .tint(LabTheme.accent)
         }
