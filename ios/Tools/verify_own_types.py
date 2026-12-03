@@ -67,6 +67,11 @@ EXTERNAL_ALLOWLIST = {
     # `ChatGenerationAttributes` 是**本仓库自己的类型**（在
     # `ios/YuNianLiveActivity/`），已通过把它加进 BUSINESS_DIRS 让检查器认识，
     # **不要**误加到这里 —— 那会掩盖真正的拼写错误。
+    # AppIntents（快捷指令）
+    # ⚠️ 第 262 轮：系统框架，本仓之外声明。
+    "AppIntent", "AppShortcut", "AppShortcutsProvider", "AppIntents",
+    "IntentDescription", "IntentInputOptions", "IntentResult", "ProvidesDialog",
+    "Parameter", "ParameterSummary", "LocalizedStringResource", "Summary",
     "ActivityKit", "Activity", "ActivityAuthorizationInfo",
     "ActivityConfiguration", "ActivityViewContext",
     "DynamicIsland", "DynamicIslandExpandedRegion", "DynamicIslandExpandedRegionPosition",

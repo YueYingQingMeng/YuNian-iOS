@@ -71,7 +71,7 @@
 |---|---|---|---|---|
 | C1 | `[x]` **灵动岛 / Live Activity** | 已完成（第 258 轮）：生成中挂灵动岛/锁屏，显示角色名 + 阶段 + 字数。数据由 App 进程产生并更新，**不需要 App Group** | 中 | 单测 + 真机（模拟器锁屏不渲染 Live Activity） |
 | C2 | `[ ]` **桌面小组件** | 未读数 / 今日一句 / 快捷进入某角色 | 中 | 真机 |
-| C3 | `[ ]` **快捷指令（App Intent）** | 「跟小鱼说：我到家了」一句话触发 | 中 | 真机 |
+| C3 | `[x]` **快捷指令（App Intent）** | 已完成（第 262 轮）：`SendMessageIntent`「跟角色说句话」，参数为角色名 + 内容。`openAppWhenRun = false`（说完就走，不跳 App）。复用 `AppEnvironment.chatSession` + `ChatSession.send`，**不另写发送路径**。`AppShortcutsProvider` 已注册，构建产物 `Metadata.appintents` 确认 `isDiscoverable: true` | 中 | 需真机联调「快捷指令」App |
 | C4 | `[x]` **锁屏隐私（Face ID）** | 已完成（第 254 轮）：「我」页签工具栏的锁图标开关，`RootView` 盖 `AppLockOverlay`，开关状态存 `app_meta` | 小～中 | 真机 |
 | C5 | `[ ]` **分享扩展** | 从别的 App 直接把文本 / 图片分享给角色 | 中 | 真机 |
 | C6 | `[ ]` **iCloud 备份** | 现在导出到文件；iCloud 可跨设备 | 中 | 真机 |
