@@ -878,8 +878,10 @@ private struct ChatViewContent: View {
         .padding(.horizontal, YNTheme.Space.md)
         .padding(.vertical, YNTheme.Space.sm)
         .background(
+            // 系统做法：次要块用 `tertiarySystemFill`（不是把卡片色降透明度 ——
+            // 半透明叠在系统分组底色上会混出脏色）。
             RoundedRectangle(cornerRadius: YNTheme.Radius.notice, style: .continuous)
-                .fill(c.surface.opacity(0.40))
+                .fill(Color(uiColor: .tertiarySystemFill))
         )
         .accessibilityLabel(reasoningExpanded ? "收起思考过程" : "展开思考过程")
     }
@@ -914,8 +916,10 @@ private struct ChatViewContent: View {
         .padding(.horizontal, YNTheme.Space.md)
         .padding(.vertical, YNTheme.Space.sm)
         .background(
+            // 系统做法：次要块用 `tertiarySystemFill`（不是把卡片色降透明度 ——
+            // 半透明叠在系统分组底色上会混出脏色）。
             RoundedRectangle(cornerRadius: YNTheme.Radius.notice, style: .continuous)
-                .fill(c.surface.opacity(0.40))
+                .fill(Color(uiColor: .tertiarySystemFill))
         )
         .accessibilityLabel(isExpanded ? "收起思考过程" : "展开思考过程")
     }
