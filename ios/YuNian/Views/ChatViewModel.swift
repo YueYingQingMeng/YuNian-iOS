@@ -23,21 +23,6 @@ final class ChatViewModel: ObservableObject {
         case stopping
     }
 
-    struct Capabilities: Equatable {
-        let text = true
-        let cancel = true
-        let generatedImage = true
-        let stickerDisplay = true
-
-        // 明确关闭：逻辑层补齐前 UI 不展示入口。
-        let userImageVision = false
-        let voiceMessage = false
-        let voiceCall = false
-        let retry = false
-        let quote = false
-        let pagination = false
-    }
-
     @Published private(set) var companion: CompanionRepository.Companion?
     @Published private(set) var messages: [ChatSession.Message] = []
     private static let stickerLog = Logger(subsystem: "com.yunian.ai", category: "chat.sticker")
@@ -119,7 +104,6 @@ final class ChatViewModel: ObservableObject {
         didSet { UserDefaults.standard.set(draft, forKey: draftKey) }
     }
 
-    let capabilities = Capabilities()
     let companionId: Int64
 
     /// 界面上的一行提示（删除成功、删除失败等）。
@@ -692,6 +676,18 @@ final class ChatViewModel: ObservableObject {
                 if self.session.lastError == nil { self.pendingRetrySnapshot = nil }
             }
         }
+    }
+
+    /// 发送一个表情（第 262 轮补 UI 入口）。
+    ///
+    /// ## 为什么在 ViewModel 里转发
+    /// `ChatSession.sendSticker` 早就实现了，但**没有任何 UI 调用它** ——
+    /// AI 能发表情、用户不能。补入口的同时把状态更新收在这里，
+    /// 与 `sendText` 保持一致（发送后刷新 phase、标已读、通知）。
+    func sendSticker(entryId: Int64) {
+        session.sendSticker(entryId: entryId, in: environment)
+        updatePhase()
+        markRead()
     }
 
     /// 回复跑完时，如果 App **不在前台**就发一条本地通知（第 227 轮）。

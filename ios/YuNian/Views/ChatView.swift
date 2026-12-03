@@ -20,6 +20,8 @@ struct ChatView: View {
 /// 单独一层承载 `StateObject`，防止 `AppEnvironment` 发布更新时重建会话状态。
 private struct ChatViewContent: View {
     @StateObject private var model: ChatViewModel
+    /// sheet 里的子视图（如 StickerPickerView）需要它。
+    @EnvironmentObject private var environment: AppEnvironment
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -64,6 +66,8 @@ private struct ChatViewContent: View {
         case ledger
         /// 顶栏「发送照片」入口（A9，第 254 轮补）。
         case photo
+        /// 表情选择器（第 262 轮补：sendSticker 一直没入口）。
+        case sticker
 
         var id: String {
             switch self {
@@ -72,6 +76,7 @@ private struct ChatViewContent: View {
             case .image: return "image"
             case .ledger: return "ledger"
             case .photo: return "photo"
+            case .sticker: return "sticker"
             }
         }
     }
@@ -228,6 +233,8 @@ private struct ChatViewContent: View {
                 CompanionHubView(companionId: model.companionId, embeddedInSheet: true)
             case .image:
                 ImageRequestSheet(model: model)
+            case .sticker:
+                stickerPickerSheet
             case .photo:
                 // A9 顶栏备用发图入口：与输入栏 `+ → 从相册选择` 走同一个
                 // 自绘相册和同一套压缩路径，只是入口位置不同。
@@ -391,6 +398,13 @@ private struct ChatViewContent: View {
                 } label: {
                     Label("发送照片", systemImage: "photo.on.rectangle")
                 }
+                // 第 262 轮：表情入口。`sendSticker` 早就实现了，
+                // 但一直没有 UI 调用 —— AI 能发表情、用户不能。
+                Button {
+                    activeSheet = .sticker
+                } label: {
+                    Label("发表情", systemImage: "face.smiling")
+                }
                 Button {
                     model.composerSheet = .ledger
                 } label: {
@@ -404,8 +418,21 @@ private struct ChatViewContent: View {
             } label: {
                 Image(systemName: "ellipsis.circle")
             }
-            .accessibilityLabel("更多：发送照片、上下文账本、画一张")
+            .accessibilityLabel("更多：发送照片、发表情、上下文账本、画一张")
         }
+    }
+
+    /// 表情选择 sheet。
+    ///
+    /// ⚠️ 抽成独立方法而不是内联：内联会让 `sheet(item:)` 的
+    /// switch 表达式类型推断超时（"unable to type-check in reasonable time"）。
+    /// 这个坑在 MessageBubble 那里踩过一次（见第 247 轮注释）。
+    @ViewBuilder
+    private var stickerPickerSheet: some View {
+        StickerPickerView { entry in
+            model.sendSticker(entryId: entry.id)
+        }
+        .environmentObject(environment)
     }
 
     private var toolbarAccessibilityLabel: String {
