@@ -14,12 +14,12 @@
 | 项 | 状态 |
 |---|---|
 | 仓库 | `github.com/YueYingQingMeng/YuNian-iOS`，main 分支 |
-| 最新提交 | `e19c70c` |
+| 最新提交 | `0c85bf6` |
 | 构建 | ✅ 模拟器 + 真机（无签名）都通过 |
 | Rust 测试 | 214 项全过 |
 | iOS 测试 | 676 项全过 |
 | 本地关卡 | 35 项全过 |
-| CI | 4 个 job 全绿 |
+| CI | 4 个 job（最近一次全绿） |
 
 **不要做的事**：
 - 不要再用 xtool / WSL（已迁到原生 Mac + Xcode）
@@ -41,6 +41,7 @@ python3 ios/Tools/run_all_gates.py          # 期望：35 项 0 失败
 export PATH="$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin:$PATH"
 cd agent-native && cargo test --quiet       # 期望：214 passed
 cd ..
+export PATH="$HOME/.cargo/bin:$PATH"
 
 # 3) 构建 + 测试
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
@@ -54,15 +55,26 @@ xcodebuild test -project YuNian.xcodeproj -scheme YuNian \
 
 - `xcode-select` 指向 CommandLineTools，**必须用 `DEVELOPER_DIR` 绕开**
 - Xcode 27 默认不带模拟器 runtime，需 `xcodebuild -downloadPlatform iOS`（8.3GB）
-- 模拟器 GUI 是 `DeviceHub.app`（不是 Simulator.app）
-- idb 点击失效时：`defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool true` 后重启模拟器
+- 模拟器 GUI 是 `DeviceHub.app`（不是 Simulator.app）：
+  `/Applications/Xcode.app/Contents/Applications/DeviceHub.app`
+- idb 点击/滑动/输入失效时：
+  `defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool true` 后重启模拟器
+- idb 启动：`idb_companion --udid <UDID> &`，然后 `idb connect localhost 10882`
+- 主页面 tab 坐标（402pt 宽）：「消息」x≈111 ·「通讯录」x≈201 ·「我」x≈292
+- **滚动起点别用 y>700**，会触发回主屏手势
 - 改了 Rust 必须跑 `./scripts/build_agent_ios.sh` 重建框架
 
 ---
 
-## 2. 这一轮（2026-12-04）做了什么
+## 2. 最近两轮做了什么
 
-### 新完成的功能
+### 2026-12-04（本轮）
+
+| 项 | 内容 | 提交 |
+|---|---|---|
+| **构建修复** | 误提交的 vim 交换文件 `.MainPages.swift.swp` 被 XcodeGen 当资源加入 target，导致 `CpResource ... No such file` 构建失败。已从版本控制移除，并给 `.gitignore` 补 `*.swp` / `*.swo` / `*~` / `.DS_Store` | `0c85bf6` |
+
+### 2026-12-03
 
 | 项 | 内容 | 提交 |
 |---|---|---|
@@ -90,21 +102,41 @@ xcodebuild test -project YuNian.xcodeproj -scheme YuNian \
 
 ---
 
-## 3. UI 现状（重要）
+## 3. UI 现状（重要，状态已变）
 
-**用户明确决定：UI 先放下，继续写功能，以后再想办法。**
+### 现行代码 = 系统语义色方案（第 260 轮）
 
-历史：试过多轮 UI 改造都未达预期，包括：
-1. 换成系统语义色 + 系统组件（第 260 轮）——用户仍觉得「丑」
-2. 建了独立的设计实验室 App（`YuNianDesignLab` target），按 Aru 风格做过一版
-3. 按用户提供的《视觉风格 Prompt》做过一版（暖炭褐 + 时段色温 + 记忆线索）
-4. 都未获认可
+`ios/YuNian/Theme/YNTheme.swift` 已改成**系统语义色映射**：
+`systemBackground` / `label` / `separator` / `systemRed`……浅色深色由系统切换。
+唯一自定义是 `tint`（品牌紫罗兰 `#7C5CE6`）。
+`ios/DESIGN.md` 第 0 节「现行方针」记录了这个决定，并列出**已废弃**的暖夜画布等做法。
 
-**设计实验室还在**（`ios/YuNianDesignLab/`），独立 target，不影响生产代码。
+### 新 UI 原型（未落地）
+
+用户 2026-12-03 要求用 Open Design 重新做一套**苹果原生风格**的界面。
+
+**第一版「晨雾信笺」已作废**（用户反馈：自造编辑设计语言，不是苹果原生）。
+**第二版 `yunian-native-ui` 已完成**，按 `/tmp/yunian-native-ui-prompt.md` 的要求做：
+
+- 纯系统组件：`NavigationStack` + `.largeTitle`、`TabView`、`List(.insetGrouped)`、
+  `.searchable`、`.sheet`、`.alert`、SF Symbols、系统字体、系统语义色
+- 唯一自定义：`tint #7C5CE6`
+- 20 个可点屏幕：messages / contacts / me / chat / character / memory / worldbook /
+  skills / stickers / channels / routes / language / appearance / notifications /
+  connections / data / diagnostics / ledger / about / tokens（设计 token 页）
+- 另有子屏：`channel-edit` / `entry-edit` / `skill-detail`
+
+**文件位置**：
+`~/Library/Application Support/Open Design/namespaces/release-stable/data/projects/yunian-native-ui/index.html`
+（238KB 单文件，2026-12-03 19:20 最后修改；旧版 `yunian-new-ui/` 是作废的那套，保留备查）
+
+**⚠️ 尚未落 SwiftUI。** 落地方向已经明确（系统组件方案与现有 `DESIGN.md` 第 0 节一致），
+所以移植主要是**按原型补齐页面结构与细节**，不是推翻重来。
+
+### 设计实验室（旧，可忽略）
+
+`ios/YuNianDesignLab/` 是独立 target，不影响生产代码。
 启动：`xcrun simctl launch "iPhone 18 Pro" com.bb0813.yunian.designlab`
-调试开关：`YN_LAB_SCREEN=chat|empty|contacts|me`
-
-**如果以后要接着做 UI**：不要从零重来，先问用户要参考图或明确方向。
 
 ---
 
@@ -131,12 +163,13 @@ xcodebuild test -project YuNian.xcodeproj -scheme YuNian \
 | Agent 会话 | `ios/YuNian/Agent/ChatSession.swift` |
 | Rust 引擎入口 | `agent-native/src/agent.rs` |
 | 提示词组装 | `agent-native/src/prompt_orchestrator.rs` |
-| 主题 token | `ios/YuNian/Theme/YNTheme.swift` |
+| 主题 token | `ios/YuNian/Theme/YNTheme.swift`（系统语义色） |
 | 数据库 schema | `ios/YuNian/Data/Schema/YuNianSchema.swift`（**禁区**） |
 | 待办 | `ios/BACKLOG.md` |
-| 功能清单 | `ios/FEATURES.md` |
+| 功能清单 | `ios/FEATURES.md`（末尾有「验证记录」） |
 | 设计规范 | `ios/DESIGN.md` + `ios/APPLE-HIG-DATA.md` |
-| 本地关卡 | `ios/Tools/verify_*.py`（35 个） |
+| 本地关卡 | `ios/Tools/verify_*.py`（35 个关卡） |
+| 新 UI 原型 | Open Design `yunian-native-ui/index.html` |
 
 ---
 
@@ -150,6 +183,8 @@ xcodebuild test -project YuNian.xcodeproj -scheme YuNian \
 5. **提交信息写中文，说清「为什么」**
 6. **新增系统框架类型**被关卡判成「不存在的自有类型」时，
    加到 `ios/Tools/verify_own_types.py` 的 `EXTERNAL_ALLOWLIST`，不是改代码
+7. **新增源码根目录**（如新的 extension target）要加进
+   `verify_own_types.py` 的 `BUSINESS_DIRS`
 
 ---
 
@@ -163,6 +198,10 @@ xcodebuild test -project YuNian.xcodeproj -scheme YuNian \
 - **`.searchable` 的搜索框改不了颜色**：它是 UIKit 控件，SwiftUI 修饰符碰不到内部；
   用 appearance proxy 会连带影响导航栏（试过，把标题弄没了）
 - **头像放 `HStack` 里会被气泡宽度挤掉**：用 `overlay` + `offset`
+- **`scaledToFill` 必须在 `frame` 之后**：否则按原始尺寸撑开再被裁，头像会完全看不见
+- **Live Activity 的 extension 在 Debug 下必须关 `ENABLE_DEBUG_DYLIB`**：
+  否则 chronod 拉不起来，日志只有 `launch failed`，App 侧却一切正常
+- **WidgetKit extension 必须有自己图标**，否则系统静默杀进程
 
 ### 数据
 - **消息 type 必须大写**（`TEXT`/`IMAGE`/`REASONING`/`AUDIO`/`VIDEO`）
@@ -170,11 +209,15 @@ xcodebuild test -project YuNian.xcodeproj -scheme YuNian \
 - **`messages` 对 `companions` 没有级联删除**：删角色前必须显式清消息
 - **`settings_json` 的键必须 snake_case**：写错不报错，静默读不到
 - **Rust 的 `setting_str()` 只读字符串**：下发 Bool 会读不到
+- **往 `unified_memories` 插测试数据必须填对 `deviceId`**（可从 App 里用 LLDB 读）
 
 ### 构建
 - **`Cargo.toml` 的 `strip` 必须是 `"debuginfo"`**：`true` 会让绑定为空
 - **模拟器架构**：xcframework 只有 arm64，`project.yml` 已设
   `EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64`
+- **编辑器临时文件绝不能提交**：`.swp` 会被 XcodeGen 当资源，导致构建失败
+  （已加 `.gitignore`，但 `git add -A` 前仍要留意）
+- **Keychain 在模拟器需要 ad-hoc 签名 + entitlements**，否则 `-34018` 保存失败
 
 ---
 
@@ -183,7 +226,9 @@ xcodebuild test -project YuNian.xcodeproj -scheme YuNian \
 用户没有指定方向时，按这个顺序：
 
 1. **问用户哪里用起来有问题**——比自己找效率高
-2. **质量加固**：补关键路径测试、检查错误提示、找数据一致性问题
-3. **如果用户要接着做 UI**：先要参考图或明确方向，不要从零重来
+2. **把 `yunian-native-ui` 原型落成 SwiftUI**——方向已明确（系统组件），
+   与现有 `DESIGN.md` 第 0 节一致，属于补齐细节而非推翻
+3. **质量加固**：补关键路径测试、检查错误提示、找数据一致性问题
 
-**不要**在没有明确需求时大改架构或 UI。
+**不要**在没有明确需求时大改架构。
+**不要**再从零做一版新 UI —— 方向已经定了，是苹果原生。
