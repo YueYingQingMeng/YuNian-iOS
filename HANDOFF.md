@@ -121,10 +121,11 @@ xcodebuild test -project YuNian.xcodeproj -scheme YuNian \
 - 纯系统组件：`NavigationStack` + `.largeTitle`、`TabView`、`List(.insetGrouped)`、
   `.searchable`、`.sheet`、`.alert`、SF Symbols、系统字体、系统语义色
 - 唯一自定义：`tint #7C5CE6`
-- 20 个可点屏幕：messages / contacts / me / chat / character / memory / worldbook /
+- 20 个主屏：messages / contacts / me / chat / character / memory / worldbook /
   skills / stickers / channels / routes / language / appearance / notifications /
   connections / data / diagnostics / ledger / about / tokens（设计 token 页）
-- 另有子屏：`channel-edit` / `entry-edit` / `skill-detail`
+- 5 个子屏：`channel-edit` / `char-edit` / `entry-edit` / `image-gen` / `skill-detail`
+  （合计 25 屏，均可在原型里点通）
 
 **文件位置**：
 `~/Library/Application Support/Open Design/namespaces/release-stable/data/projects/yunian-native-ui/index.html`
