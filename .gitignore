@@ -160,3 +160,9 @@ ios/_apple-docs/extract*.py
 # 本地迁移交接材料（不属于代码仓库）
 /MIGRATION-PROMPT.md
 /README-MIGRATION.md
+
+# 编辑器临时文件（vim 交换文件曾被误提交，导致 Xcode 把它当资源拷贝、构建失败）
+*.swp
+*.swo
+*~
+.DS_Store
