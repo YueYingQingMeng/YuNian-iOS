@@ -134,6 +134,18 @@ xcodebuild test -project YuNian.xcodeproj -scheme YuNian \
 **⚠️ 尚未落 SwiftUI。** 落地方向已经明确（系统组件方案与现有 `DESIGN.md` 第 0 节一致），
 所以移植主要是**按原型补齐页面结构与细节**，不是推翻重来。
 
+**已核对原型是否符合要求**（2026-12-04 抽查 `index.html`）：
+
+| 检查 | 结果 |
+|---|---|
+| `NavigationStack` / `.largeTitle` / `.insetGrouped` | ✅ 分别出现 7 / 5 / 24 次 |
+| `.searchable` / `.presentationDetents` | ✅ 6 / 3 次 |
+| 唯一自定义色 | ✅ `--tint: #7C5CE6` |
+| 衬线字体 | ✅ 无（`serif` 只出现在 `sans-serif` 里） |
+| 渐变 / 玻璃 | ✅ 无（`gradient` 全在 iPhone 外壳的金属质感上，`glass` 全是 `magnifyingglass` 图标名） |
+
+移植时按上表核对，不要引入原型里没有的装饰。
+
 ### 设计实验室（旧，可忽略）
 
 `ios/YuNianDesignLab/` 是独立 target，不影响生产代码。
