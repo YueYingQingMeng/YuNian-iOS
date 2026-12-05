@@ -651,6 +651,12 @@ final class AppEnvironment: ObservableObject {
            (try? repo.metaValue(forKey: YandereMode.key)) == "1" {
             s.yandere = "true"
         }
+        // 第 267 轮：提示词缓存策略。
+        // ⚠️ 与上面两个不同，这里**总是下发** —— 缺键在 Rust 侧默认按 5m 处理，
+        // 用户选「关闭」时必须显式写 "off" 才关得掉。
+        if let repo = apiConfigs {
+            s.promptCachePolicy = PromptCachePolicy.load(from: repo).wireValue
+        }
         return s
     }
 

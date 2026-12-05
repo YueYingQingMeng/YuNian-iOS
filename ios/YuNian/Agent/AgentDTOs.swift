@@ -184,6 +184,17 @@ struct AgentSettings: Codable, Sendable, Equatable {
     /// 与 Android 行为完全一致（Android 目前不发这个键）。
     var yandere: String?
 
+    /// 提示词缓存策略（第 267 轮，Rust 侧 `settings_json.prompt_cache_policy`）。
+    ///
+    /// 取值 `"off"` / `"5m"` / `"1h"`。只对 **Anthropic 协议**的渠道生效
+    /// （其余供应商的服务端缓存是自动的，没有可下发的字段）。
+    ///
+    /// ⚠️ 与 `reply_language` / `yandere` 不同：**缺键 = 关闭**（不是某个档位）。
+    /// 因为引擎是 iOS / Android 共用的，Android 不下发这个键 ——
+    /// 缺键若默认开启，Android 的 Anthropic 请求体会被悄悄改掉。
+    /// iOS 在 `AppEnvironment` 里**总是显式下发**，所以 iOS 默认仍是 5 分钟。
+    var promptCachePolicy: String?
+
     enum CodingKeys: String, CodingKey {
         case role
         case timezone
@@ -198,6 +209,10 @@ struct AgentSettings: Codable, Sendable, Equatable {
         /// Rust `agent.rs` 读它并在【回复语言】之后注入【关系倾向】块。
         /// 缺键 = 不注入 = 与 Android 行为一致。
         case yandere
+        /// 提示词缓存策略（第 267 轮）：`"off"` / `"5m"` / `"1h"`。
+        /// Rust `native_gateway.rs` 读它决定是否给 Anthropic 的 system 块
+        /// 打 `cache_control`。**缺键 = 5m**（不是关闭）。
+        case promptCachePolicy = "prompt_cache_policy"
     }
 
     init(

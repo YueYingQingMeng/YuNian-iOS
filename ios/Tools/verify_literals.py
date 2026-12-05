@@ -283,7 +283,14 @@ def main() -> int:
             #     引擎侧 `reply_language_absent_injects_nothing` 用例钉住"缺键不注入"，
             #     所以 Android（不下发）的提示词**逐字不变**；
             #     若 Android 将来也要这个开关，直接下发同一个键即可（引擎侧已就绪）。
-            allowed_extra = {"owner_name", "reply_language"}
+            #   · yandere         —— 病娇模式（Android 无此功能）
+            #   · prompt_cache_policy —— 提示词缓存档位（第 267 轮）。
+            #     引擎侧缺键 = **关闭**（不是某个档位），所以 Android 的
+            #     Anthropic 请求体逐字不变；iOS 总是显式下发。
+            #     用例 `anthropic_cache_control_follows_setting` 钉住了这条。
+            allowed_extra = {
+                "owner_name", "reply_language", "yandere", "prompt_cache_policy",
+            }
             extra = swift_keys - android_settings_keys
             report.check(
                 "Swift settings 多出的键都已登记（且已证明 Android 不受影响）",

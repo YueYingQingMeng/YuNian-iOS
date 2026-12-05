@@ -512,6 +512,51 @@ impl NativeGateway {
             || cfg.provider.eq_ignore_ascii_case("ANTHROPIC")
     }
 
+    /// Anthropic 的提示词缓存断点（第 267 轮）。
+    ///
+    /// # 为什么给 system 打标记
+    ///
+    /// Anthropic 的缓存是**前缀缓存**：`tools` → `system` → `messages`。
+    /// 在 `system` 的最后一个块上打 `cache_control`，等于把
+    /// 「工具定义 + 系统提示」整段缓存住 —— 那是单次请求里最大的一块稳定前缀
+    /// （角色设定 / 记忆 / 世界书 / 运行时指令，每轮一字不差）。
+    ///
+    /// 计费：写入 1.25x、读取 0.1x。聊过两轮以上就是净赚。
+    ///
+    /// # 为什么只对 Anthropic 下发
+    ///
+    /// OpenAI 兼容渠道的缓存是**服务端自动**的（DeepSeek / Kimi / OpenAI 都是），
+    /// 没有可下发的字段。往它们的请求体里塞未知字段会让严格校验的网关直接 400，
+    /// 而 4xx 在重试策略里是 fatal —— 为省一点钱把整条聊天打挂不值得。
+    ///
+    /// # 缺键为什么是**关闭**
+    ///
+    /// 这个引擎是 iOS 与 Android **共用**的，而 Android 不下发这个键。
+    /// 缺键若默认开启，Android 的 Anthropic 请求体就会被悄悄改掉 ——
+    /// 那是跨端行为分歧，且在两端的测试里都看不出来。
+    ///
+    /// iOS 侧**总是显式下发**（`AppEnvironment` 里 `PromptCachePolicy.load` 的默认值
+    /// 是 5m），所以 iOS 的默认体验不受影响；Android 保持逐字不变。
+    fn anthropic_cache_control(&self) -> Option<Value> {
+        let policy = self
+            .cfg
+            .settings()
+            .get("prompt_cache_policy")
+            .and_then(|v| v.as_str())
+            .unwrap_or("off")
+            .to_string();
+        match policy.as_str() {
+            // 1 小时是 Anthropic 的扩展 TTL。显式写出来让语义明确，
+            // 不依赖服务端默认值随时间变化。
+            "1h" => Some(json!({"type": "ephemeral", "ttl": "1h"})),
+            // 5 分钟：**不写 ttl 字段**，这是最老版本 API 就认的形状，兼容面最大。
+            "5m" => Some(json!({"type": "ephemeral"})),
+            // "off" / 缺键 / 不认识的值 → 不下发。
+            // 不认识的值按关闭处理：将来若加新档位，旧引擎不会误以为懂它。
+            _ => None,
+        }
+    }
+
     fn uses_max_completion_tokens(&self, cfg: &ApiConfigRow) -> bool {
         cfg.provider.eq_ignore_ascii_case("XIAOMI")
     }
@@ -786,11 +831,29 @@ impl NativeGateway {
         };
         let mut body = json!({
             "model": cfg.model,
-            "system": system_text,
             "messages": anthro_messages,
             "max_tokens": cfg.max_tokens.unwrap_or(800),
             "temperature": cfg.temperature.clamp(0.1, 1.5),
         });
+        // ── 提示词缓存（第 267 轮）──
+        //
+        // Anthropic 的缓存是**前缀缓存**：tools → system → messages。
+        // `system` 是单值字符串时无法打标记，必须先变成内容块数组 ——
+        // 这是官方要求的形状，不是我们的发明。
+        //
+        // 形状差异要注意：字符串 `"system": "文本"` 与数组
+        // `"system": [{"type":"text", ...}]` 在 API 上**等价**，
+        // 但只有数组形态能带 `cache_control`。
+        match self.anthropic_cache_control() {
+            Some(cache_control) => {
+                body["system"] = json!([{
+                    "type": "text",
+                    "text": system_text,
+                    "cache_control": cache_control,
+                }]);
+            }
+            None => body["system"] = json!(system_text),
+        }
         // 工具：OpenAI function 结构 → Anthropic tools（input_schema）。
         // tool_choice="none"（工作流/单轮生成场景）表示本轮不暴露工具，直接省略 tools。
         let choice_norm = tool_choice.trim().trim_matches('"');
@@ -2444,6 +2507,8 @@ mod tests {
             "auto",
         );
         assert_eq!(body["model"], "claude-3-5-sonnet");
+        // 第 267 轮：`system` 的形状取决于缓存策略。这条测试的 settings 里
+        // **没有** `prompt_cache_policy`，所以是"不下发"路径 —— 字符串形态。
         assert_eq!(body["system"], "SYSTEM_PROMPT");
         assert_eq!(body["max_tokens"], 800);
         let msgs = body["messages"].as_array().unwrap();
@@ -2517,6 +2582,111 @@ mod tests {
         assert!(body["system"].as_str().unwrap().contains("[回合状态 1/3]"), "{body}");
         // tool_choice=none 时完全不暴露工具
         assert!(body.get("tools").is_none(), "{body}");
+    }
+
+    /// 提示词缓存策略（第 267 轮）：`off` / `5m` / `1h` 三态。
+    ///
+    /// ## 这条测试要钉住的两个判断
+    ///
+    /// 1. **缺键 = 关闭。** 引擎是 iOS / Android 共用的，Android 不下发这个键 ——
+    ///    缺键若默认开启，Android 的 Anthropic 请求体会被悄悄改掉，
+    ///    而两端各自的测试都看不出来。iOS 侧总是显式下发，所以 iOS 默认仍是 5m。
+    /// 2. **`off` 必须退回字符串形态** —— 留着空数组或带 `cache_control` 的数组
+    ///    都等于没关掉（Anthropic 会照样缓存）。
+    #[test]
+    fn anthropic_cache_control_follows_setting() {
+        fn system_block(settings: &str) -> Value {
+            let mut cfg = testutil::global_config("");
+            cfg.settings_json = settings.to_string();
+            let gw = NativeGateway::new(cfg);
+            let row = ApiConfigRow {
+                provider: "ANTHROPIC".into(),
+                api_key: "sk-ant-test".into(),
+                extra_api_keys: String::new(),
+                base_url: "https://api.anthropic.com".into(),
+                model: "claude-3-5-sonnet".into(),
+                temperature: 0.7,
+                max_tokens: Some(800),
+                format_hint: "anthropic".into(),
+            };
+            let request = crate::agent::AgentTurnRequest {
+                group_id: None,
+                history_json: "[]".to_string(),
+                tools: vec![],
+                max_rounds: 3,
+                tool_choice: "auto".to_string(),
+                sticker_probability: 0,
+                image: None,
+                system_prompt: None,
+                companion_name_map_json: None,
+            };
+            let body = gw.build_anthropic_body(&row, &[], "SYS", &request, &json!([]), "auto");
+            body["system"].clone()
+        }
+
+        // 缺键（= Android 的请求形状）→ 字符串，**没有任何缓存标记**
+        let s = system_block(r#"{"role":"GIRLFRIEND"}"#);
+        assert_eq!(s, json!("SYS"), "缺键必须保持 Android 的原有请求形状");
+
+        // 显式 5m → 数组 + ephemeral，且**不带 ttl**（最老版本 API 也认这个形状）
+        let s = system_block(r#"{"role":"GIRLFRIEND","prompt_cache_policy":"5m"}"#);
+        assert_eq!(s[0]["type"], "text");
+        assert_eq!(s[0]["text"], "SYS");
+        assert_eq!(s[0]["cache_control"]["type"], "ephemeral");
+        assert!(s[0]["cache_control"].get("ttl").is_none(), "{s}");
+
+        // 1h → 显式下发扩展 TTL
+        let s = system_block(r#"{"role":"GIRLFRIEND","prompt_cache_policy":"1h"}"#);
+        assert_eq!(s[0]["cache_control"]["type"], "ephemeral");
+        assert_eq!(s[0]["cache_control"]["ttl"], "1h");
+
+        // off → 退回字符串形态。留数组等于没关掉（服务端照样缓存）
+        let s = system_block(r#"{"role":"GIRLFRIEND","prompt_cache_policy":"off"}"#);
+        assert_eq!(s, json!("SYS"));
+
+        // 不认识的值 → 也按关闭（旧引擎不能假装懂新档位）
+        let s = system_block(r#"{"role":"GIRLFRIEND","prompt_cache_policy":"某个未来的值"}"#);
+        assert_eq!(s, json!("SYS"));
+    }
+
+    /// OpenAI 兼容路径**绝不能**出现 `cache_control` ——
+    /// 严格校验的网关会因未知字段直接 400，而 4xx 在重试策略里是 fatal。
+    #[test]
+    fn openai_body_has_no_cache_control() {
+        let gw = NativeGateway::new(testutil::global_config(""));
+        let row = ApiConfigRow {
+            provider: "DEEPSEEK".into(),
+            api_key: "sk-test".into(),
+            extra_api_keys: String::new(),
+            base_url: "https://api.deepseek.com".into(),
+            model: "deepseek-chat".into(),
+            temperature: 0.7,
+            max_tokens: Some(800),
+            format_hint: "openai".into(),
+        };
+        let request = crate::agent::AgentTurnRequest {
+            group_id: None,
+            history_json: "[]".to_string(),
+            tools: vec![],
+            max_rounds: 3,
+            tool_choice: "auto".to_string(),
+            sticker_probability: 0,
+            image: None,
+            system_prompt: None,
+            companion_name_map_json: None,
+        };
+        let body = gw.build_openai_body(
+            &row,
+            &[json!({"role": "user", "content": "在吗"})],
+            &json!([]),
+            "auto",
+            &request,
+            true,
+        );
+        assert!(
+            !body.to_string().contains("cache_control"),
+            "OpenAI 兼容路径不能出现 cache_control：{body}"
+        );
     }
 
     /// 解析：tool_use 块必须产出可执行的 tool_calls（此前被整体丢弃 → 工具永不执行）。

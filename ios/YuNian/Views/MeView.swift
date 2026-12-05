@@ -312,6 +312,18 @@ struct MeView: View {
                 )
             }
 
+            // 提示词缓存（第 267 轮）：省的是「每轮重发同一段系统提示」的钱。
+            NavigationLink {
+                PromptCacheView()
+            } label: {
+                YNSettingsRow(
+                    icon: "bolt.horizontal.circle",
+                    title: "提示词缓存",
+                    subtitle: "缓存稳定的系统提示前缀；只对 Anthropic 协议生效。",
+                    badge: promptCacheBadge
+                )
+            }
+
             // 病娇模式（第 262 轮，BACKLOG B13）。
             //
             // ## 为什么放在这里
@@ -512,6 +524,14 @@ struct MeView: View {
     private var replyLanguageBadge: String {
         guard let repo = environment.apiConfigs else { return "—" }
         return ReplyLanguage.load(from: repo).title
+    }
+
+    /// 提示词缓存徽标（第 267 轮）：显示当前档位，关闭时明说"关闭"。
+    ///
+    /// 不用"已配置/未配置"——用户看这一行只想知道**现在到底缓不缓存**。
+    private var promptCacheBadge: String {
+        guard let repo = environment.apiConfigs else { return "—" }
+        return PromptCachePolicy.load(from: repo).title
     }
 
     /// 通知徽标：如实显示"现在会不会响"（第 227 轮）。

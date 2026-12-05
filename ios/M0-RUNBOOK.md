@@ -179,6 +179,7 @@ xcodebuild test \
 | `ImageGenPreferencesTests` | 生图配置（B2 死链修复）：未配置/开关关 → nil；有开关无模型 → nil；尺寸/张数归一与参数合并；键契约（`image_gen.enabled/size/count` + `feature_route.image.model`） |
 | `ConversationImporterTests` | 聊天记录迁移（第 265 轮）：**ChatGPT 只走 `current_node` 那条分支**（全量遍历 `mapping` 会把用户重生成后丢弃的分叉也导进来）/ `system` 与 `tool` 消息不是对话内容要跳过 / 多模态消息的图片占位对象不能变空串吞掉整条 / **秒转毫秒**（判据 1e11）/ Claude 的 `text` 与 `content[0].text` 是同一份 —— 不能拼两遍 / 只有 `content` 的老导出要能读 / Markdown 中英文说话人标记 / **同一人连续段落合并**（导出工具常插空行，不合并会把一句拆成几条）/ 时间戳严格递增 / 认不出格式时**指出缺哪个字段**而不是只说"格式错误" / 带 UTF-8 BOM 的导出能解析 / 二进制输入不崩 / 空数组不瞎认格式 |
 | `AruBackupTests` | Aru 备份导入（第 266 轮）：**ZIP 读 stored 与 deflate 两种压缩**；条目不存在 / 不是 ZIP / 文件过小都**报错而不是返回空数据**（半个 SQLite 比没有更糟 —— 会以「损坏」的形式暴露在别的层）；软删除的协作者·会话·消息·记忆**全部跳过**；一个协作者的多条会话**按时间合并**且空正文消息不导（Aru 的图片语音 `content` 也是空的，导进来会变成空白气泡）；`reasoning`（思考过程）保留；`memoryType` 从中文标签推断、**推不出来退回 `SEMANTIC`**（猜成 `PREFERENCE` 会拿到更高排序权重）；世界书编码成 Tavern 兼容形状；**空的 `database.sqlite` 必须拒绝**（否则 GRDB 建出空库、静默「导入成功但没有数据」）；清理真的删掉临时目录 |
+| `PromptCacheTests` | 提示词缓存（第 267 轮）：**缺键默认 `5m`（开）不是关闭**（误开看得见、误关看不见）；不认识的值也退回 5m；三档往返；**`off` 必须显式下发 `"off"`**（与「回复语言」「病娇模式」相反的约定 —— 那两个是「缺键 = 关闭」，这个缺键 = 5m，不显式写就关不掉）；下发值与 Rust 逐字一致；`settings_json` 键名逐字是 `prompt_cache_policy` |
 
 **失败说明什么**：
 - 大量 `Cannot find 'X' in scope` → 第 3 步其实没成功，先修编译
