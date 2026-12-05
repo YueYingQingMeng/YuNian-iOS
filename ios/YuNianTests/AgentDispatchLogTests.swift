@@ -159,4 +159,113 @@ final class AgentDispatchLogTests: XCTestCase {
         }
         XCTAssertEqual(reason, "confirm_pending")
     }
+
+    // MARK: - 每轮的「谁答的」（第 269 轮）
+
+    private func makeDatabase() throws -> (YuNianDatabase, URL) {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("dispatch_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return (try YuNianDatabase(databaseURL: dir.appendingPathComponent("yunian_database")), dir)
+    }
+
+    @discardableResult
+    private func insertTurn(_ database: YuNianDatabase,
+                            companionId: Int64?,
+                            dispatchId: String,
+                            provider: String,
+                            model: String,
+                            rounds: Int) throws -> Int64 {
+        try database.pool.write { db in
+            try db.execute(sql: """
+            INSERT INTO agent_dispatch_log
+              (timestamp, companionId, groupId, sessionId, dispatchId, provider, model,
+               startedAtMs, completedAtMs, roundsUsed, finishedReason, error,
+               toolNames, toolCallsJson, eventsJson, querySummary)
+            VALUES (?,?,NULL,?,?,?,?,0,0,?,'stop','', '','[]','[]','')
+            """, arguments: [0, companionId, String(companionId ?? 0), dispatchId,
+                             provider, model, rounds])
+            return db.lastInsertedRowID
+        }
+    }
+
+    func test_turnMeta_emptyWhenNoRows() throws {
+        let (database, dir) = try makeDatabase()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        XCTAssertTrue(AgentDispatchLogStore.turnMeta(companionId: 1, database: database).isEmpty)
+    }
+
+    /// 有模型名就只用模型名 —— 显示「OPENAI · gpt-4o」这种重复前缀是噪音。
+    func test_turnMeta_prefersModelOverProvider() throws {
+        let (database, dir) = try makeDatabase()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        try insertTurn(database, companionId: 1, dispatchId: "turn-1",
+                       provider: "OPENAI", model: "gpt-4o", rounds: 1)
+
+        XCTAssertEqual(AgentDispatchLogStore.turnMeta(companionId: 1, database: database),
+                       ["turn-1": "gpt-4o"])
+    }
+
+    /// 模型名为空时退回 provider（不能显示空串，那会是一行什么都没有）。
+    func test_turnMeta_fallsBackToProvider() throws {
+        let (database, dir) = try makeDatabase()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        try insertTurn(database, companionId: 1, dispatchId: "turn-1",
+                       provider: "DEEPSEEK", model: "", rounds: 1)
+
+        XCTAssertEqual(AgentDispatchLogStore.turnMeta(companionId: 1, database: database),
+                       ["turn-1": "DEEPSEEK"])
+    }
+
+    /// 只有**多轮**才写轮数。写「1 轮」是噪音 —— 绝大多数回合都是一轮。
+    func test_turnMeta_appendsRoundsOnlyWhenMoreThanOne() throws {
+        let (database, dir) = try makeDatabase()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        try insertTurn(database, companionId: 1, dispatchId: "one",
+                       provider: "OPENAI", model: "gpt-4o", rounds: 1)
+        try insertTurn(database, companionId: 1, dispatchId: "three",
+                       provider: "OPENAI", model: "gpt-4o", rounds: 3)
+
+        let meta = AgentDispatchLogStore.turnMeta(companionId: 1, database: database)
+        XCTAssertEqual(meta["one"], "gpt-4o")
+        XCTAssertEqual(meta["three"], "gpt-4o · 3 轮")
+    }
+
+    /// `dispatchId` 为空的行要跳过 —— 挂到空 key 上没有任何消息能对上。
+    ///
+    /// ⚠️ 键必须是 `dispatchId` 而不是 `sessionId`：后者存的是 companionId
+    /// （`ChatSession` 调用时 `dispatchId: turnId`，`sessionId: String(companionId)`）。
+    /// 用错列是**静默失效**——界面只是不显示那一行，不会报错。
+    func test_turnMeta_skipsRowsWithoutDispatchId() throws {
+        let (database, dir) = try makeDatabase()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        try insertTurn(database, companionId: 1, dispatchId: "",
+                       provider: "OPENAI", model: "gpt-4o", rounds: 1)
+
+        XCTAssertTrue(AgentDispatchLogStore.turnMeta(companionId: 1, database: database).isEmpty)
+    }
+
+    /// 只看本角色 —— 别的角色的回合不能串进来。
+    func test_turnMeta_isScopedToCompanion() throws {
+        let (database, dir) = try makeDatabase()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        try insertTurn(database, companionId: 1, dispatchId: "mine",
+                       provider: "OPENAI", model: "gpt-4o", rounds: 1)
+        try insertTurn(database, companionId: 2, dispatchId: "other",
+                       provider: "OPENAI", model: "gpt-4o", rounds: 1)
+
+        let meta = AgentDispatchLogStore.turnMeta(companionId: 1, database: database)
+        XCTAssertEqual(Set(meta.keys), ["mine"])
+    }
+
+    /// 数据库为 nil 时返回空表而不是崩 —— 启动早期/测试环境会走到。
+    func test_turnMeta_nilDatabaseIsEmpty() {
+        XCTAssertTrue(AgentDispatchLogStore.turnMeta(companionId: 1, database: nil).isEmpty)
+    }
 }

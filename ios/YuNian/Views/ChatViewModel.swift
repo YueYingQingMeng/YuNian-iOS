@@ -160,6 +160,29 @@ final class ChatViewModel: ObservableObject {
         session.receipt(for: message, environment: environment)
     }
 
+    // MARK: - 每轮的「谁答的」（第 269 轮）
+
+    /// `turnId → 「模型 · N 轮」`。
+    ///
+    /// ## 为什么要有
+    ///
+    /// 借 Aru 的聊天页层级：每条助手回复头上除了名字，还有一行**这一轮是谁答的**。
+    /// 换了模型、或者一轮里跑了几次工具调用，用户能一眼看出来 ——
+    /// 而不是只能去「本轮收据」里翻。
+    ///
+    /// ## 为什么一次性建表，不在滚动时逐条查
+    ///
+    /// `MessageBubble` 在 `List` 里滚动时会反复求值。逐条查库会让滚动掉帧，
+    /// 而这个信息**整个会话一次查询**就能全拿到（`agent_dispatch_log`
+    /// 每回合一行，`sessionId` 就是 `turnId`）。
+    @Published private(set) var turnMeta: [String: String] = [:]
+
+    /// 重建 `turnMeta`。`appear` 时调用；一回合结束后再调一次（新的一行）。
+    func refreshTurnMeta() {
+        guard let database = environment.database else { return }
+        turnMeta = AgentDispatchLogStore.turnMeta(companionId: companionId, database: database)
+    }
+
     var canSend: Bool {
         // 第 244 轮：带附件时不需要文字 —— 光发一张图也是完整的一句话。
         (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -278,6 +301,7 @@ final class ChatViewModel: ObservableObject {
         didAppear = true
 
         companion = try? environment.companions?.fetch(id: companionId)
+        refreshTurnMeta()
 
         if reusedSession {
             // ⚠️ 复用会话时**不要重新灌历史**：
@@ -858,6 +882,7 @@ final class ChatViewModel: ObservableObject {
 
     private func updatePhase() {
         if phase == .stopping, session.isRunning { return }
+        let wasIdle = phase == .idle
         if !session.isRunning {
             phase = .idle
         } else if streamingText.isEmpty {
@@ -865,6 +890,11 @@ final class ChatViewModel: ObservableObject {
         } else {
             phase = .streaming
         }
+        // 第 269 轮：**刚结束一回合**才重读「谁答的」表 ——
+        // 那一行刚刚落库，不刷新的话新回复头上要等下次进页面才出现模型名。
+        // 加 `wasIdle` 判断是因为 `updatePhase` 在一次回合里会被调用很多次，
+        // 每次都查库没有必要。
+        if !wasIdle, phase == .idle { refreshTurnMeta() }
         syncLiveActivity()
     }
 

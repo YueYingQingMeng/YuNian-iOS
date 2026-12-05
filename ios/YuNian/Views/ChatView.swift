@@ -606,6 +606,7 @@ private struct ChatViewContent: View {
                             // 之前整屏只有气泡，没有任何"说话人"的视觉身份 ——
                             // 这是聊天页观感单薄的主要原因之一。
                             showsIdentity: previous?.role != .assistant && message.role == .assistant,
+                            turnMeta: message.turnId.flatMap { model.turnMeta[$0] },
                             isFirstOfGroup: previous?.role != message.role,
                             stickerImage: model.stickerImages[message.id],
                             // 诊断必须是**完备**的：有图 / 三种失败 / 未解析，五选一。
@@ -1056,6 +1057,11 @@ private struct MessageBubble: View {
     let colors: YNTheme.Palette
     /// 是否在这一条上显示**说话人身份**（助手一组的第一条：头像 + 名字）。
     var showsIdentity: Bool = false
+    /// 这一轮是谁答的（`模型 · N 轮`）。`nil` = 没有调度记录（例如旧消息）→ 不显示。
+    ///
+    /// 第 269 轮，借 Aru 的层级：名字下面再加一行元信息，
+    /// 换模型、跑多轮工具调用时能一眼看出来，不用去翻「本轮收据」。
+    var turnMeta: String?
     /// 是否是这一组的第一条（决定头像/名字的间距）。
     var isFirstOfGroup: Bool = false
     /// 已在 ViewModel 解析好的表情图（查不到为 nil → 退化为占位）。
@@ -1113,12 +1119,23 @@ private struct MessageBubble: View {
             // 说话人身份：助手一组的第一条显示头像 + 名字。
             // 借 Aru 的做法 —— 整屏只有气泡时，聊天页读起来"没有人在说话"。
             if showsIdentity, !isUser {
-                HStack(spacing: YNTheme.Space.sm) {
-                    CompanionAvatar(avatarURL: nil, name: companionName, size: 24)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    Text(companionName)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(colors.textSecondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: YNTheme.Space.sm) {
+                        CompanionAvatar(avatarURL: nil, name: companionName, size: 24)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        Text(companionName)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(colors.textSecondary)
+                    }
+                    // 第二行：这一轮是谁答的。缩进到名字起始位置（头像 24 + 间距），
+                    // 让它读起来是名字的附属信息，而不是独立一行。
+                    if let turnMeta, !turnMeta.isEmpty {
+                        Text(turnMeta)
+                            .font(.caption2)
+                            .foregroundStyle(colors.textTertiary)
+                            .padding(.leading, 24 + YNTheme.Space.sm)
+                            .lineLimit(1)
+                    }
                 }
                 .padding(.leading, 2)
                 .accessibilityHidden(true)

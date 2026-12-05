@@ -125,6 +125,58 @@ enum AgentDispatchLogStore {
         return String(trimmed.prefix(limit))
     }
 
+    // MARK: - 每轮的「谁答的」（第 269 轮）
+
+    /// `turnId → 「模型 · N 轮」`，供聊天页在助手名字下面显示。
+    ///
+    /// ## 键是 `dispatchId`，不是 `sessionId`
+    ///
+    /// ⚠️ 这张表里 `sessionId` 存的是 **companionId**（单聊的 conversationId 恒等于它），
+    /// 真正的 `turnId` 在 `dispatchId` 里（`ChatSession` 调用时 `dispatchId: turnId`）。
+    /// 拿 `sessionId` 去对 `message.turnId` 永远对不上 —— 而且是**静默对不上**：
+    /// 界面只是不显示那一行，不会报错。
+    ///
+    /// ## 只给模型与轮数，**不给 token 数**
+    ///
+    /// token 在每轮的供应商回执里，而回执**没有落库**：
+    /// `prompt_audit` 只存材料清单，`token_usage` 是按天聚合的。
+    /// 显示一个估算值却不标注，是在暗示它是真实成本 —— 比不显示更糟。
+    /// 真要 token 就去「本轮收据」，那里明说了本机估算与供应商回执两种口径。
+    ///
+    /// ## 为什么要 `LIMIT`
+    ///
+    /// `agent_dispatch_log` 只有 `timestamp` 索引，`companionId` 没有 ——
+    /// 这查询会扫。聊天页只要显示最近这些回合，200 条足够覆盖一屏往上翻的量。
+    static func turnMeta(companionId: Int64, database: YuNianDatabase?) -> [String: String] {
+        guard let database else { return [:] }
+        let rows = (try? database.pool.read { db in
+            try Row.fetchAll(db, sql: """
+            SELECT dispatchId, provider, model, roundsUsed
+            FROM agent_dispatch_log
+            WHERE companionId = ? AND dispatchId != ''
+            ORDER BY id DESC
+            LIMIT 200
+            """, arguments: [companionId])
+        }) ?? []
+
+        var out: [String: String] = [:]
+        for row in rows {
+            guard let turnId: String = row["dispatchId"], !turnId.isEmpty else { continue }
+            let provider: String = row["provider"] ?? ""
+            let model: String = row["model"] ?? ""
+            let rounds: Int = row["roundsUsed"] ?? 0
+
+            // 有模型名就只用模型名；只有 provider 时退回 provider。
+            var parts: [String] = []
+            let label = model.isEmpty ? provider : model
+            if !label.isEmpty { parts.append(label) }
+            // 只有多轮（跑过工具调用）才写轮数 —— 写「1 轮」是噪音。
+            if rounds > 1 { parts.append("\(rounds) 轮") }
+            if !parts.isEmpty { out[turnId] = parts.joined(separator: " · ") }
+        }
+        return out
+    }
+
     private static func trace(_ message: String) {
         guard let url = try? AppPaths.rustLogURL(),
               let data = "[dispatch] \(message)\n".data(using: .utf8) else { return }
