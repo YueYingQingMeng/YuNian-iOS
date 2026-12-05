@@ -177,6 +177,9 @@ final class ChatViewModel: ObservableObject {
     /// 每回合一行，`sessionId` 就是 `turnId`）。
     @Published private(set) var turnMeta: [String: String] = [:]
 
+    /// 用户调的气泡外观（第 270 轮）。默认值 = 第 260 轮定稿，不改任何人的观感。
+    @Published private(set) var appearance: ChatAppearance = .default
+
     /// 重建 `turnMeta`。`appear` 时调用；一回合结束后再调一次（新的一行）。
     func refreshTurnMeta() {
         guard let database = environment.database else { return }
@@ -302,6 +305,11 @@ final class ChatViewModel: ObservableObject {
 
         companion = try? environment.companions?.fetch(id: companionId)
         refreshTurnMeta()
+        // 第 270 轮：气泡外观。每次进页面读一次即可 ——
+        // 用户在「外观」页改完返回，走的也是这条路径。
+        if let repo = environment.apiConfigs {
+            appearance = ChatAppearance.load(from: repo)
+        }
 
         if reusedSession {
             // ⚠️ 复用会话时**不要重新灌历史**：

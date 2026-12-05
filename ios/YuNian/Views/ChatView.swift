@@ -607,6 +607,7 @@ private struct ChatViewContent: View {
                             // 这是聊天页观感单薄的主要原因之一。
                             showsIdentity: previous?.role != .assistant && message.role == .assistant,
                             turnMeta: message.turnId.flatMap { model.turnMeta[$0] },
+                            appearance: model.appearance,
                             isFirstOfGroup: previous?.role != message.role,
                             stickerImage: model.stickerImages[message.id],
                             // 诊断必须是**完备**的：有图 / 三种失败 / 未解析，五选一。
@@ -1062,6 +1063,9 @@ private struct MessageBubble: View {
     /// 第 269 轮，借 Aru 的层级：名字下面再加一行元信息，
     /// 换模型、跑多轮工具调用时能一眼看出来，不用去翻「本轮收据」。
     var turnMeta: String?
+    /// 用户调的气泡外观（第 270 轮）。默认值与第 260 轮定稿一致，
+    /// 所以**没调过的人看到的和以前一模一样**。
+    var appearance: ChatAppearance = .default
     /// 是否是这一组的第一条（决定头像/名字的间距）。
     var isFirstOfGroup: Bool = false
     /// 已在 ViewModel 解析好的表情图（查不到为 nil → 退化为占位）。
@@ -1145,14 +1149,23 @@ private struct MessageBubble: View {
                 if isUser { Spacer(minLength: 72) }
 
                 bubbleContent
-                    .padding(.horizontal, hasVisualContent ? 4 : 14)
-                    .padding(.vertical, hasVisualContent ? 4 : 10)
+                    .padding(.horizontal, hasVisualContent ? 4 : 14 * appearance.paddingScale)
+                    .padding(.vertical, hasVisualContent ? 4 : 10 * appearance.paddingScale)
+                    // 宽度上限：只**封顶**，不强制撑满 —— 短句仍然是一条短气泡。
+                    // 用屏幕宽度折算，与预览页同一个口径。
+                    .frame(maxWidth: bubbleMaxWidth,
+                           alignment: hasVisualContent ? .center : (isUser ? .trailing : .leading))
                     .background(bubbleColor, in: bubbleShape)
                     // 用户气泡带一层**品牌色淡光**：它是"我"说的话，
                     // 在深色画布上需要比助手气泡更"跳"一点（tinted shadow，
                     // 不是黑色阴影 —— 见 DESIGN.md §6.4 Elevation.glow）。
-                    .ynElevation(isUser ? YNTheme.Elevation.glow(colors.accent, radius: 10)
-                                        : YNTheme.Elevation.Spec(color: .clear, radius: 0, y: 0))
+                    // 浮起感：0 = 完全平的，1 = 现在的观感偏强。
+                    // 只给用户气泡 —— 助手气泡再加阴影会让整屏"浮起来"，
+                    // 长对话里非常吵（Aru 也是只让一侧有）。
+                    .ynElevation(isUser && appearance.lift > 0.01
+                                 ? YNTheme.Elevation.glow(colors.accent,
+                                                          radius: 4 + 12 * appearance.lift)
+                                 : YNTheme.Elevation.Spec(color: .clear, radius: 0, y: 0))
                     .contextMenu {
                     if !message.text.isEmpty, message.imageData == nil, !message.isSticker {
                         Button {
@@ -1442,13 +1455,25 @@ private struct MessageBubble: View {
             .accessibilityHidden(true)
     }
 
+    /// 气泡宽度上限（按屏幕宽度折算）。`short` 70% / `wide` 86% / `segmented` 94%。
+    ///
+    /// 用屏幕宽度而不是容器宽度：聊天气泡永远在整宽列表里，
+    /// 容器宽度就是屏幕宽度减去左右内边距，两者差 32pt —— 折算进去更准确。
+    private var bubbleMaxWidth: CGFloat {
+        (UIScreen.main.bounds.width - 32) * appearance.width.fraction
+    }
+
     private var bubbleColor: Color {
-        isUser ? colors.accent : colors.surface
+        // 用户气泡恒定不透明：它是品牌色，"我说的"那一边淡下去会显得没底气。
+        // 助手气泡按材质档位调不透明度（柔和 1.0 / 半磨砂 0.82 / 轻玻璃 0.62）。
+        isUser ? colors.accent : colors.surface.opacity(appearance.material.assistantOpacity)
     }
 
     private var bubbleShape: some Shape {
-        let normal = YNTheme.Radius.bubble
-        let tail = YNTheme.Radius.bubbleTail
+        let normal = CGFloat(appearance.cornerRadius)
+        // 尾巴角跟着圆角走，但有上限：圆角调到 24 时尾巴仍是 8 左右，
+        // 否则"收窄"这个视觉线索会消失（四角一样圆就看不出朝向）。
+        let tail = min(YNTheme.Radius.bubbleTail, normal / 3)
         // 同组中间的气泡四角统一；只有最后一条朝说话人一侧收出尾巴。
         let bottomLeading = isUser ? normal : (isLastOfGroup ? tail : normal)
         let bottomTrailing = isUser ? (isLastOfGroup ? tail : normal) : normal

@@ -50,6 +50,10 @@ EXTERNAL_ALLOWLIST = {
     "MainActor",
     # Foundation 的 Markdown 解析（第 269 轮：聊天正文渲染行内 Markdown）
     "MarkdownParsingOptions",
+    # UIKit 的屏幕尺寸（第 270 轮：气泡宽度档位按屏幕宽度折算百分比）。
+    # 只在 `bubbleMaxWidth` 一处读；换成 GeometryReader 会把 List 的行布局搞复杂，
+    # 而这里的用途就是"屏幕宽度的百分比"，没有更简单的等价写法。
+    "UIScreen",
     # Swift 标准库
     "String", "Int", "Int8", "Int16", "Int32", "Int64", "UInt", "UInt8", "UInt16",
     "UInt32", "UInt64", "Double", "Float", "Bool", "Character", "Array", "Dictionary",

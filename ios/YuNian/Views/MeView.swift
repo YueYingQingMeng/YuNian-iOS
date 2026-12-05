@@ -372,6 +372,18 @@ struct MeView: View {
                 )
             }
 
+            // 第 270 轮：气泡的形状与宽度。与上面那项分工明确 ——
+            // 那个管字号与明暗，这个只管气泡本身（材质/圆角/鼓胀/宽度/浮起感）。
+            NavigationLink {
+                AppearanceCustomizeView()
+            } label: {
+                YNSettingsRow(
+                    icon: "bubble.left.and.bubble.right",
+                    title: "气泡外观",
+                    subtitle: "材质、圆润度、鼓胀、宽度与浮起感，带实时预览。"
+                )
+            }
+
             // 第 227 轮：通知与提醒（角标 / 回复完成提醒 / 每日提醒）。
             // 放在「AI 能力」组里是因为它决定"它会不会在你不看的时候出现"，
             // 属于陪伴体验的一部分；开关本身在系统连接那种"配置"语义之外。
