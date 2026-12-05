@@ -296,8 +296,11 @@ final class ChatViewModel: ObservableObject {
 
     /// 「最近活跃 X」——
     /// 刚聊过的时间精度到分钟，久了就到天，避免出现「最近活跃 1440 分前」。
-    static func lastActiveText(for timestampMs: Int64,
-                               now: Date = Date()) -> String {
+    ///
+    /// `nonisolated`：纯函数（只做时间换算），不碰任何实例状态 ——
+    /// 没有理由要求调用方在主线程。
+    nonisolated static func lastActiveText(for timestampMs: Int64,
+                                           now: Date = Date()) -> String {
         let then = Date(timeIntervalSince1970: TimeInterval(timestampMs) / 1000)
         let minutes = Int(now.timeIntervalSince(then) / 60)
         if minutes < 1 { return "刚刚" }
