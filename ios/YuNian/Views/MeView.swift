@@ -99,6 +99,19 @@ struct MeView: View {
     var body: some View {
         NavigationStack {
             List {
+                // 第 274 轮：Aru 的页面骨架。
+                //
+                // 副标题放**角色名 + 渠道状态**：这一页是"我是谁、我连着什么"，
+                // 而不是"A 组设置、B 组设置"。把身份信息放进页头之后，
+                // 下面的个人卡就不用再重复说一遍。
+                YNPageHeader(
+                    kicker: channelReady ? "已连接" : "未配置渠道",
+                    title: "我"
+                )
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+
                 profileCard
                 aiSection
                 systemSection
@@ -113,8 +126,9 @@ struct MeView: View {
             // 自绘页头（`YNPageHeader`）在真机上出现"标题缺字 / 内容被裁"，
             // 所以三个页签统一用系统 `.largeTitle`（34pt 粗体，量级一致、几何由系统保证）。
             // 原来挂在页头上的版本号与渠道状态，移进下面的个人卡（那里本来就是身份位）。
-            .navigationTitle("我")
-            .navigationBarTitleDisplayMode(.large)
+            // 导航栏标题留空：页头已经有大标题。
+            .navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
             .task {
                 loadOnce()
                 // 每次这一页出现都问一次张数：导入完返回、或别处改了表情库，
