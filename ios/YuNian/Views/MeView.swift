@@ -597,6 +597,21 @@ struct MeView: View {
                 )
             }
 
+            // 第 265 轮：从**别的 App** 导入。
+            //
+            // 与上面「数据与备份」是两件事：那个是予念自己的加密备份（往返），
+            // 这个是别人的导出（ChatGPT / Claude / Markdown）—— 单向进，不出去。
+            // 没有它，用户换过来就得放弃全部历史，迁移成本高到直接劝退。
+            NavigationLink {
+                ConversationImportView(onImported: {})
+            } label: {
+                YNSettingsRow(
+                    icon: "square.and.arrow.down",
+                    title: "导入聊天记录",
+                    subtitle: "从 ChatGPT / Claude 的导出或纯文本迁移历史。"
+                )
+            }
+
             // 第 207 轮：用量页终于有数据可看 ——
             // `token_usage` 在此之前 iOS 侧只有备份恢复会写，运行时无人写。
             NavigationLink {

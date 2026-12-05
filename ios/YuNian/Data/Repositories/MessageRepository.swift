@@ -119,6 +119,74 @@ final class MessageRepository {
         }
     }
 
+    /// 批量插入（聊天记录迁移用，第 265 轮）。
+    ///
+    /// ## 为什么不能循环调用 `insert(...)`
+    ///
+    /// 那个方法每次自己开一个写事务。导入一份几百条消息的导出会开几百个事务 ——
+    /// 慢是次要的，**中断会留下半个会话**（前 200 条进了库，后 200 条没进，
+    /// 用户看到的是"导了一半"的历史，而且没有任何标记能说明它不完整）。
+    ///
+    /// 这里整批一个事务：要么全进，要么一条都不进。
+    ///
+    /// ## 为什么不复用 `insert` 的 SQL 而重写一遍
+    ///
+    /// 参数是批量形态（没有 turnId / durationMs / 附件那些导入用不到的可选列），
+    /// 硬套 `insert` 会需要一堆 `nil` 默认值。**但 `upsertSearchIndex` 必须复用** ——
+    /// 分词口径一旦分叉，导入的消息就会"搜不到"（见文件头那条 FTS 一致性说明）。
+    ///
+    /// - Parameter items: 按**最终显示顺序**排好；本方法不再排序。
+    /// - Returns: 插入的行 id，顺序与入参一致。
+    @discardableResult
+    func insertBatch(
+        _ items: [(isFromUser: Bool, content: String, timestampMs: Int64)],
+        conversationId: Int64,
+        conversationType: ConversationType
+    ) throws -> [Int64] {
+        guard !items.isEmpty else { return [] }
+        return try database.pool.write { db in
+            try items.map { item in
+                try db.execute(sql: """
+                INSERT INTO messages
+                  (conversationId, conversationType, isFromUser, senderId, timestamp, type, fileFormat)
+                VALUES (?,?,?,?,?,?,?)
+                """, arguments: [
+                    conversationId, conversationType.rawValue, item.isFromUser ? 1 : 0,
+                    // 与 `ChatSession` 一致：chat 会话里两端的 senderId 都是 0，
+                    // 靠 `isFromUser` 区分角色（不是靠 senderId）。
+                    0,
+                    item.timestampMs, "TEXT", "TEXT",
+                ])
+                let messageId = db.lastInsertedRowID
+
+                // `searchContent` 与 `content` 相同 —— 导入的是纯文本消息，
+                // 空正文的贴纸/图片才需要单独处理（那类不在导入范围内）。
+                try db.execute(sql: """
+                INSERT OR REPLACE INTO message_bodies (messageId, content, searchContent, linkString)
+                VALUES (?,?,?,'')
+                """, arguments: [messageId, item.content, item.content])
+
+                try self.upsertSearchIndex(db, messageId: messageId, searchContent: item.content)
+                return messageId
+            }
+        }
+    }
+
+    /// 某个会话现有多少条消息（导入前提示"会追加到已有 N 条之后"）。
+    ///
+    /// 与列表页的「共 N 条」**同一口径**：
+    /// 排除 `REASONING` / `TOOL_ACTIVITY`（那是过程记录，不是消息）。
+    /// 口径不一致会让用户看到"导入了 100 条，怎么变成 140 条了"。
+    func count(conversationId: Int64, conversationType: ConversationType) throws -> Int {
+        try database.pool.read { db in
+            try Int.fetchOne(db, sql: """
+            SELECT COUNT(*) FROM messages
+            WHERE conversationId = ? AND conversationType = ?
+              AND type NOT IN ('REASONING', 'TOOL_ACTIVITY')
+            """, arguments: [conversationId, conversationType.rawValue]) ?? 0
+        }
+    }
+
     // MARK: - 历史装载（第 166 轮）
 
     /// 分页取某个会话的消息，按 (timestamp, id) 升序。
@@ -494,7 +562,8 @@ final class MessageRepository {
         return try database.pool.read { db in
             try Row.fetchAll(db, sql: """
             SELECT id, conversationId, conversationType, isFromUser, senderId, timestamp,
-                   type, (SELECT searchContent FROM message_bodies WHERE messageId = messages.id) AS searchContent
+                   type, (SELECT content FROM message_bodies WHERE messageId = messages.id) AS content,
+                   (SELECT searchContent FROM message_bodies WHERE messageId = messages.id) AS searchContent
             FROM messages
             WHERE conversationId = ? AND conversationType = ?
               AND EXISTS (
@@ -522,7 +591,8 @@ final class MessageRepository {
         return try database.pool.read { db in
             try Row.fetchAll(db, sql: """
             SELECT id, conversationId, conversationType, isFromUser, senderId, timestamp,
-                   type, (SELECT searchContent FROM archived_message_bodies WHERE messageId = archived_messages.id) AS searchContent
+                   type, (SELECT content FROM archived_message_bodies WHERE messageId = archived_messages.id) AS content,
+                   (SELECT searchContent FROM archived_message_bodies WHERE messageId = archived_messages.id) AS searchContent
             FROM archived_messages
             WHERE conversationId = ? AND conversationType = ?
               AND EXISTS (

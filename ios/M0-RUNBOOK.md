@@ -177,6 +177,7 @@ xcodebuild test \
 | `GlobalSearchTests` | 全局消息搜索（第 262 轮）：跨会话都能搜到 / 无匹配返回空 / 空查询不吐全库 / limit 生效（避免一次拉几千条卡界面） |
 | `AgentDispatchLogTests` | 回合调度日志（E4）：工具明细 JSON **键名与 Android 一致**（name/args/result/elapsedMs/ok）/ 事件流只写 kind/text/extra / 摘要**按字符**截断 200（中文不切半）/ `agent_dispatch_log` 真写入并回读（provider、起止 ms、轮数、完成原因、错误、工具名、JSON 列、query 摘要）/ `confirm_pending` 原样落库 |
 | `ImageGenPreferencesTests` | 生图配置（B2 死链修复）：未配置/开关关 → nil；有开关无模型 → nil；尺寸/张数归一与参数合并；键契约（`image_gen.enabled/size/count` + `feature_route.image.model`） |
+| `ConversationImporterTests` | 聊天记录迁移（第 265 轮）：**ChatGPT 只走 `current_node` 那条分支**（全量遍历 `mapping` 会把用户重生成后丢弃的分叉也导进来）/ `system` 与 `tool` 消息不是对话内容要跳过 / 多模态消息的图片占位对象不能变空串吞掉整条 / **秒转毫秒**（判据 1e11）/ Claude 的 `text` 与 `content[0].text` 是同一份 —— 不能拼两遍 / 只有 `content` 的老导出要能读 / Markdown 中英文说话人标记 / **同一人连续段落合并**（导出工具常插空行，不合并会把一句拆成几条）/ 时间戳严格递增 / 认不出格式时**指出缺哪个字段**而不是只说"格式错误" / 带 UTF-8 BOM 的导出能解析 / 二进制输入不崩 / 空数组不瞎认格式 |
 
 **失败说明什么**：
 - 大量 `Cannot find 'X' in scope` → 第 3 步其实没成功，先修编译
