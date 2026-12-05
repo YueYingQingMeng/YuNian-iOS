@@ -48,6 +48,8 @@ GENERATED = REPO_ROOT / "ios/Generated/LianyuAgent.swift"
 EXTERNAL_ALLOWLIST = {
     # Swift 并发（第 268 轮：记忆索引器在后台 Task 里回主线程更进度）
     "MainActor",
+    # Foundation 的 Markdown 解析（第 269 轮：聊天正文渲染行内 Markdown）
+    "MarkdownParsingOptions",
     # Swift 标准库
     "String", "Int", "Int8", "Int16", "Int32", "Int64", "UInt", "UInt8", "UInt16",
     "UInt32", "UInt64", "Double", "Float", "Bool", "Character", "Array", "Dictionary",

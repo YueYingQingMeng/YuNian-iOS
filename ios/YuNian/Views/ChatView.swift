@@ -1413,13 +1413,23 @@ private struct MessageBubble: View {
                 }
             }
         } else {
-            Text(message.text)
+            messageBody(message.text)
                 .font(.body)
                 .foregroundStyle(isUser ? colors.onAccent : colors.textPrimary)
                 // 行距 2：中文正文挤在一起读起来费劲；多行回复尤其明显。
                 .lineSpacing(2)
                 .textSelection(.enabled)
         }
+    }
+
+    /// 消息正文：渲染**行内** Markdown（粗体 / 斜体 / 行内代码 / 链接）。
+    ///
+    /// 具体规则与取舍见 `ChatMarkdown.attributed`。
+    private func messageBody(_ raw: String) -> Text {
+        if let attributed = ChatMarkdown.attributed(raw) {
+            return Text(attributed)
+        }
+        return Text(raw)
     }
 
     /// 表情图的统一渲染。表情**不套气泡底** ——
@@ -1825,5 +1835,36 @@ private struct SelectionTapModifier: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// 聊天正文的行内 Markdown 渲染（第 269 轮）。
+///
+/// ## 为什么需要
+///
+/// 两处证据：
+/// 1. 模型本来就会输出 `**重点**` —— 这个仓库的提示词里没有任何"不要用 Markdown"的约束；
+/// 2. Aru 导入的聊天记录里大量使用粗体（真机数据里 `**15:00 开会**`、
+///    `**17:00 上课**` 都是原样的 Markdown）。
+///
+/// 原样显示的结果是用户看到一堆星号 —— 这是「看起来像坏了」的那类问题。
+///
+/// ## 为什么是 `.inlineOnlyPreservingWhitespace`
+///
+/// - `inlineOnly`：**不解析块级语法**。否则 `- 列表` / `# 标题` 会把聊天气泡
+///   排成一篇文档，行高突变、间距诡异。
+/// - `preservingWhitespace`：**保住换行**。不加这个选项，Markdown 会把 `\n`
+///   折叠成空格，多段回复会被挤成一整段。
+///
+/// ## 解析失败就用原文
+///
+/// `AttributedString(markdown:)` 会抛错（例如未闭合的 `[`）。
+/// 一条消息不该因为半个 Markdown 标记就消失 —— 退回纯文本，
+/// 用户至少能读到内容。返回 `nil` 表示"用原文"。
+enum ChatMarkdown {
+    static func attributed(_ raw: String) -> AttributedString? {
+        var options = AttributedString.MarkdownParsingOptions()
+        options.interpretedSyntax = .inlineOnlyPreservingWhitespace
+        return try? AttributedString(markdown: raw, options: options)
     }
 }
