@@ -271,14 +271,41 @@ final class ChatViewModel: ObservableObject {
         }
     }
 
+    /// 标题下方的第二行。
+    ///
+    /// 生成中显示进度词；**待机时显示「最近活跃」**（第 275 轮，借 Aru 的
+    /// `最近活跃 8 分前`）。之前待机时这里是空白的 —— 顶栏只有名字一行，
+    /// 看起来像"这条对话没有状态"。
+    ///
+    /// 为什么不显示"在线"：AI 没有在线与否的概念，那是编的。
+    /// 最后一条消息的时间是**真实的**，用户想知道的是"上次聊到哪"。
     var subtitle: String? {
         switch displayPhase {
-        case .typing: "正在输入…"
-        case .streaming: "正在回复…"
-        case .stopping: "正在停止…"
-        case .booting: "正在载入…"
-        case .idle: nil
+        case .typing: return "正在输入…"
+        case .streaming: return "正在回复…"
+        case .stopping: return "正在停止…"
+        case .booting: return "正在载入…"
+        case .idle:
+            guard let last = session.messages.last(where: { !$0.text.isEmpty }) else {
+                return nil
+            }
+            // `ChatSession.Message.timestamp` 是 `Date`，这里换算成毫秒。
+            return Self.lastActiveText(for: Int64(last.timestamp.timeIntervalSince1970 * 1000))
         }
+    }
+
+    /// 「最近活跃 X」——
+    /// 刚聊过的时间精度到分钟，久了就到天，避免出现「最近活跃 1440 分前」。
+    static func lastActiveText(for timestampMs: Int64,
+                               now: Date = Date()) -> String {
+        let then = Date(timeIntervalSince1970: TimeInterval(timestampMs) / 1000)
+        let minutes = Int(now.timeIntervalSince(then) / 60)
+        if minutes < 1 { return "刚刚" }
+        if minutes < 60 { return "最近活跃 \(minutes) 分前" }
+        if minutes < 60 * 24 { return "最近活跃 \(minutes / 60) 小时前" }
+        let days = minutes / (60 * 24)
+        if days < 30 { return "最近活跃 \(days) 天前" }
+        return "最近活跃很久了"
     }
 
     init(companionId: Int64, environment: AppEnvironment) {
