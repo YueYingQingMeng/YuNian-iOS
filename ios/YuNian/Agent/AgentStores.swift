@@ -376,40 +376,12 @@ extension AgentStores: MemoryStore {
         guard !Thread.isMainThread else { return nil }
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
 
-        // ⚠️ 每次现建一个仓储、**不存成属性**：它只是把 database 包一层，
-        // 构造成本可忽略；而存成属性会给这个 `Sendable` 类多加一个
-        // "non-Sendable stored property" 警告（Swift 6 模式下是错误）。
-        let repo = ApiConfigRepository(database: database)
-        // ⚠️ `try?` 自己就会拍平成一层可选（Swift 5+），不要再写第二个 `let`。
-        guard let resolved = try? repo.resolve(purpose: .embedding) else { return nil }
+        // 第 268 轮：渠道解析抽到 `EmbeddingClient.resolveRoute`，
+        // 记忆索引器复用同一份 —— 那段模型选择规则（回退时用推荐向量模型，
+        // 不能用渠道行里的对话模型）不能再有第二份实现。
+        guard let route = EmbeddingClient.resolveRoute(database: database) else { return nil }
 
-        // 未显式绑定 → 与 Android 一致：只有"支持嵌入的 provider"才尝试。
-        // 显式绑定 → 用户已经明确指定了这条渠道，不再用白名单替他否决。
-        if !resolved.isBound, !EmbeddingClient.isSupported(provider: resolved.provider) {
-            return nil
-        }
-
-        // ⚠️ 第 204 轮：模型名的取法分两种情况。
-        //
-        // **显式绑定 / 有覆盖** → 用线路解析出来的模型（用户明确指定过）。
-        // **只是回退到「当前启用渠道」** → 用**该 provider 的推荐向量模型**。
-        //
-        // 后者是 Android 的既有语义（`getEmbeddingModelName()` 从不读渠道行的
-        // model），而且不这样做会出一个真问题：回退到的渠道行里存的是**对话模型**
-        // （如 `gpt-4o`），拿它去打 `/embeddings` 必然 400 ——
-        // 于是"没配过向量线路的用户"每隔一分钟就发一个注定失败的请求。
-        let model: String
-        if resolved.isBound || resolved.isModelOverridden {
-            model = resolved.model.isEmpty
-                ? EmbeddingClient.recommendedModel(provider: resolved.provider)
-                : resolved.model
-        } else {
-            model = EmbeddingClient.recommendedModel(provider: resolved.provider)
-        }
-        let apiKey = KeychainStore.resolvedAPIKey(configId: resolved.configId)
-        guard !apiKey.isEmpty else { return nil }
-
-        let cacheKey = "\(resolved.configId)|\(model)|\(text)"
+        let cacheKey = "\(route.configId)|\(route.model)|\(text)"
         if let cached = embedCache.value(for: cacheKey) {
             return Self.jsonString(from: cached)
         }
@@ -418,10 +390,10 @@ extension AgentStores: MemoryStore {
         if embedBackoff.shouldSkip() { return nil }
 
         let request = EmbeddingClient.Request(
-            baseUrl: resolved.baseUrl,
-            apiKey: apiKey,
-            model: model,
-            provider: resolved.provider,
+            baseUrl: route.baseUrl,
+            apiKey: route.apiKey,
+            model: route.model,
+            provider: route.provider,
             text: text
         )
         do {
@@ -432,7 +404,7 @@ extension AgentStores: MemoryStore {
         } catch {
             // 面向日志；不打断回合（Rust 会按"无嵌入能力"降级）
             embedBackoff.recordFailure()
-            log.warning("嵌入失败（\(resolved.provider, privacy: .public)/\(model, privacy: .public)）：\(String(describing: error), privacy: .public)；\(Int(EmbeddingFailureBackoff.cooldown)) 秒内不再重试")
+            log.warning("嵌入失败（\(route.provider, privacy: .public)/\(route.model, privacy: .public)）：\(String(describing: error), privacy: .public)；\(Int(EmbeddingFailureBackoff.cooldown)) 秒内不再重试")
             return nil
         }
     }

@@ -46,6 +46,8 @@ GENERATED = REPO_ROOT / "ios/Generated/LianyuAgent.swift"
 # 外部类型白名单（本仓之外声明的）。
 # 覆盖：Swift 标准库 / SwiftUI / GRDB / Foundation / Security / os / XCTest。
 EXTERNAL_ALLOWLIST = {
+    # Swift 并发（第 268 轮：记忆索引器在后台 Task 里回主线程更进度）
+    "MainActor",
     # Swift 标准库
     "String", "Int", "Int8", "Int16", "Int32", "Int64", "UInt", "UInt8", "UInt16",
     "UInt32", "UInt64", "Double", "Float", "Bool", "Character", "Array", "Dictionary",

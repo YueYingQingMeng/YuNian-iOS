@@ -151,6 +151,14 @@ struct MemoryView: View {
             LabeledContent("短期", value: "\(counts.working) 条")
             LabeledContent("长期", value: "\(counts.longTerm) 条")
             LabeledContent("不再注入", value: "\(counts.inactive) 条")
+
+            // 第 268 轮：语义召回的前置 —— 记忆本身要先把向量算出来，
+            // 否则 Rust 那边的余弦相似度对真实数据恒为 0。
+            NavigationLink {
+                MemoryIndexView()
+            } label: {
+                LabeledContent("语义索引", value: "查看")
+            }
         } header: {
             Text(companionId == nil ? "总共 \(memories.count) 条"
                                     : "「\(companionName ?? "这个角色")」的记忆 \(memories.count) 条")

@@ -61,6 +61,60 @@ struct EmbeddingClient {
         providerModels[provider] ?? defaultModel
     }
 
+    /// 解析「这一轮该用哪条渠道做嵌入」（第 268 轮抽出，供索引器复用）。
+    ///
+    /// ## 这段逻辑为什么必须只有一份
+    ///
+    /// 模型名的取法有一条**踩过坑的规则**（原注释在 `AgentStores.embedText`）：
+    /// 显式绑定 / 有模型覆盖 → 用线路里的模型；只是回退到「当前启用渠道」 →
+    /// 用该 provider 的**推荐向量模型**。
+    ///
+    /// 后者是必须的：回退到的渠道行里存的是**对话模型**（如 `gpt-4o`），
+    /// 拿它去打 `/embeddings` 必然 400 —— 于是"没配向量线路的用户"
+    /// 每隔一分钟就发一个注定失败的请求。
+    ///
+    /// 所以索引器和回合内召回**必须**共用这一份，不能各写一套。
+    struct Route {
+        var baseUrl: String
+        var apiKey: String
+        var model: String
+        var provider: String
+        var configId: Int64
+    }
+
+    /// 解析嵌入渠道。返回 `nil` = 这台机器现在做不了嵌入
+    /// （没配、没 key、provider 不在白名单且没显式绑定）。
+    static func resolveRoute(database: YuNianDatabase) -> Route? {
+        let repo = ApiConfigRepository(database: database)
+        guard let resolved = try? repo.resolve(purpose: .embedding) else { return nil }
+
+        // 未显式绑定 → 与 Android 一致：只有"支持嵌入的 provider"才尝试。
+        // 显式绑定 → 用户已经明确指定了这条渠道，不再用白名单替他否决。
+        if !resolved.isBound, !isSupported(provider: resolved.provider) {
+            return nil
+        }
+
+        let model: String
+        if resolved.isBound || resolved.isModelOverridden {
+            model = resolved.model.isEmpty
+                ? recommendedModel(provider: resolved.provider)
+                : resolved.model
+        } else {
+            model = recommendedModel(provider: resolved.provider)
+        }
+
+        let apiKey = KeychainStore.resolvedAPIKey(configId: resolved.configId)
+        guard !apiKey.isEmpty else { return nil }
+
+        return Route(
+            baseUrl: resolved.baseUrl,
+            apiKey: apiKey,
+            model: model,
+            provider: resolved.provider,
+            configId: resolved.configId
+        )
+    }
+
     /// 嵌入端点。Gemini 的 OpenAI 兼容入口多一层 `/openai`（:126-129）。
     ///
     /// `baseUrl` 尾斜杠一律去掉；空串 → nil（不猜地址）。
