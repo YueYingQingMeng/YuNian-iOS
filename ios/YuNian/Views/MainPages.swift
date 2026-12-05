@@ -748,6 +748,11 @@ struct ContactsView: View {
     @State private var showHub = false
     /// 待删除的角色 + 是否连聊天记录一起删（两选项，见删除对话框）。
     @State private var deleteTarget: CompanionRepository.Companion?
+    /// `companionId → 消息条数`（第 273 轮，借 Aru 协作者行的「N 个对话」）。
+    ///
+    /// 一次 `ConversationRepository.rows()` 全拿到，不在每行里查库 ——
+    /// 行会在滚动时反复求值，逐行查库会掉帧。
+    @State private var messageCounts: [Int64: Int] = [:]
 
     var body: some View {
         let c = YNTheme.palette(scheme)
@@ -814,6 +819,17 @@ struct ContactsView: View {
                                                 .lineLimit(1)
                                         }
                                         .frame(maxWidth: .infinity, alignment: .leading)
+
+                                        // 第 273 轮：右侧「N 条」—— 借 Aru 协作者行的
+                                        // 「N 个对话」。有内容的角色与空壳一眼能分开；
+                                        // 没聊过的不显示（写「0 条」是噪音）。
+                                        if let count = messageCounts[companion.id], count > 0 {
+                                            Text("\(count) 条")
+                                                .font(.caption2)
+                                                .foregroundStyle(c.textTertiary)
+                                                .monospacedDigit()
+                                                .layoutPriority(1)
+                                        }
                                     }
                                     .padding(.vertical, 4)
                                     .contentShape(Rectangle())
@@ -862,21 +878,25 @@ struct ContactsView: View {
                     .refreshable { reload() }
                 }
             }
-            // 大标题交回系统（同会话列表）；人数放工具栏尾部
+            // 大标题交回系统（同会话列表）。
+            //
+            // 第 273 轮：与会话列表顶栏对齐 —— 计数只留数字（换「N 位」会把
+            // 右边的按钮挤开），并且**合并进同一个 `.toolbar`**。
+            // 之前拆成两个 `.toolbar` 块，同一个位置放了两次东西，
+            // 谁生效取决于 SwiftUI 的合并顺序 —— 那是不该依赖的东西。
             .navigationTitle("通讯录")
             .navigationBarTitleDisplayMode(.large)
+            // 点行 = 去聊天（主操作），改人设走左滑 —— 与记忆/技能页的手势语言一致
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     if !companions.isEmpty {
-                        Text("\(companions.count) 位")
-                            .font(.footnote)
+                        Text("\(companions.count)")
+                            .font(.footnote.weight(.medium))
                             .foregroundStyle(c.textTertiary)
                             .monospacedDigit()
+                            .accessibilityLabel("\(companions.count) 位角色")
                     }
                 }
-            }
-            // 点行 = 去聊天（主操作），改人设走左滑 —— 与记忆/技能页的手势语言一致
-            .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     // 一个「+」菜单放两种建角色的方式：新建（自己写人设）/
                     // 导入角色卡（PNG 或 JSON —— 引擎早就能解析，之前两端都没有入口）
@@ -977,6 +997,12 @@ struct ContactsView: View {
     private func reload() {
         do {
             companions = try environment.companions?.fetchAll() ?? []
+            // 条数与列表同一口径（`rows()` 里的 `messageCount` 已排除
+            // REASONING / TOOL_ACTIVITY）—— 自己再写一份 SQL 迟早对不上。
+            // 会话仓储没挂在 AppEnvironment 上（别处都是按需构造），跟同一用法走。
+            let rows = environment.database
+                .flatMap { try? ConversationRepository(database: $0).rows() } ?? []
+            messageCounts = Dictionary(uniqueKeysWithValues: rows.map { ($0.companionId, $0.messageCount) })
             loadError = nil
         } catch {
             loadError = "通讯录暂时无法读取，请稍后重试。"
