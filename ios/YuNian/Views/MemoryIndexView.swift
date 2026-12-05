@@ -61,19 +61,29 @@ struct MemoryIndexView: View {
                             .foregroundStyle(c.textSecondary)
                     }
                     .padding(.vertical, 4)
+                } else if !status.routeReady {
+                    // ⚠️ 只写 `.disabled(...)` 是不够的 —— SwiftUI 不会因为
+                    // disabled 改变按钮颜色，看起来仍然可点，用户会反复点、
+                    // 然后疑惑"为什么没反应"。这里直接换成说明性文字。
+                    Label("先配置向量线路", systemImage: "exclamationmark.circle")
+                        .foregroundStyle(c.textTertiary)
+                } else if status.isComplete {
+                    Label("全部已索引", systemImage: "checkmark.circle")
+                        .foregroundStyle(c.textSecondary)
                 } else {
                     Button {
                         startIndexing()
                     } label: {
-                        Label(status.isComplete ? "重新检查" : "开始索引（\(status.pending) 条）",
+                        Label("开始索引（\(status.pending) 条）",
                               systemImage: "wand.and.stars")
                     }
-                    .disabled(!status.routeReady || status.isComplete)
                 }
             } header: {
                 Text("操作")
             } footer: {
-                Text("索引会按条调用向量接口，产生费用。中途退出会保留已完成的部分，下次接着补。")
+                Text(status.routeReady
+                     ? "索引会按条调用向量接口，产生费用。中途退出会保留已完成的部分，下次接着补。"
+                     : "去「我 → 用途线路 → 向量嵌入」选一条渠道后，这里就能点了。")
             }
 
             if let notice {
