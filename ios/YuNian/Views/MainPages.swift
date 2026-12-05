@@ -456,37 +456,25 @@ private struct ConversationRow: View {
 
     var body: some View {
         let c = YNTheme.palette(scheme)
-        // 与「信息」App 的行结构对齐：
-        //   头像 · 名字 / 预览 ················ 时间 + 未读蓝点
-        HStack(spacing: YNTheme.Space.md) {
+        // 信息层级照 Aru：**上排「标题 + 日期」、下排「预览 + 条数」**。
+        //
+        // 与之前（中间列 + 右侧竖排）的区别：右列的时间与条数分别与
+        // 名字、预览**同一基线**，两行各自成对 —— Aru 就是这么排的，
+        // 读起来是「这一行有两层信息」而不是「左边一坨 + 右边一坨」。
+        // 头像保留（那是身份，不是层级）；配色仍用系统语义色。
+        HStack(alignment: .top, spacing: YNTheme.Space.md) {
             YNAvatarHalo(avatarURL: row.avatarUrl, name: row.name,
                          size: 48, unread: showsUnread)
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(row.name)
-                    .font(.body)
-                    .fontWeight(showsUnread ? .semibold : .regular)
-                    .foregroundStyle(c.textPrimary)
-                    .lineLimit(1)
+            VStack(alignment: .leading, spacing: 4) {
+                // ── 上排：标题 ······ 置顶/免打扰标记 ······ 日期 ──
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(row.name)
+                        .font(.body)
+                        .fontWeight(showsUnread ? .semibold : .regular)
+                        .foregroundStyle(c.textPrimary)
+                        .lineLimit(1)
 
-                Text(row.lastMessageFromUser ? "我：\(row.preview)" : row.preview)
-                    .font(.subheadline)
-                    .foregroundStyle(c.textSecondary)
-                    .lineLimit(1)
-            }
-            // 中间列吸收剩余宽度，右列靠 layoutPriority 保尺寸。
-            // （第 222 轮真机教训：曾因 Spacer + fixedSize 叠加导致整行超宽、
-            //  内容被居中裁掉，标题缺第一个字。）
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            // 右列：时间在上，未读蓝点在下 —— 信息 App 的做法。
-            // 未读**不只靠颜色**：名字加粗 + 蓝点，两个线索并存（T6）。
-            //
-            // ⚠️ `frame(minHeight:)` 让「有时间戳」与「没有时间戳」的行等高：
-            // 没有时间戳时右列只有 10pt 蓝点，整行会比有时间的行矮一截，
-            // 列表看起来参差不齐（系统「信息」所有行等高）。
-            VStack(alignment: .trailing, spacing: 6) {
-                HStack(spacing: 4) {
                     if isPinned {
                         Image(systemName: "pin.fill")
                             .font(.caption2)
@@ -499,25 +487,49 @@ private struct ConversationRow: View {
                             .foregroundStyle(c.textTertiary)
                             .accessibilityHidden(true)
                     }
+
+                    Spacer(minLength: 8)
+
                     if let timestamp = row.lastMessageAt {
                         Text(Self.timeString(timestamp))
                             .font(.footnote)
                             .foregroundStyle(c.textTertiary)
                             .monospacedDigit()
+                            // 时间不能被标题挤没：让标题先截断
+                            .layoutPriority(1)
                     }
                 }
 
-                if showsUnread {
-                    // 信息 App 的未读标记：实心圆点，不是数字角标
-                    //（数字留给 App 图标角标那种真正的计数场景）。
-                    Circle()
-                        .fill(c.accent)
-                        .frame(width: 10, height: 10)
-                        .accessibilityHidden(true)
+                // ── 下排：预览 ······ 条数 · 未读点 ──
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(row.lastMessageFromUser ? "我：\(row.preview)" : row.preview)
+                        .font(.subheadline)
+                        .foregroundStyle(c.textSecondary)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 8)
+
+                    // 条数（Aru 下排放的是消息条数）—— 与「共 N 条」同一口径，
+                    // 都是 `messageCount`，不会有"列表说 12、进去数出 9"。
+                    if row.messageCount > 0 {
+                        Text("\(row.messageCount) 条")
+                            .font(.caption2)
+                            .foregroundStyle(c.textTertiary)
+                            .monospacedDigit()
+                            .layoutPriority(1)
+                    }
+
+                    if showsUnread {
+                        // 信息 App 的未读标记：实心圆点，不是数字角标
+                        //（数字留给 App 图标角标那种真正的计数场景）。
+                        Circle()
+                            .fill(c.accent)
+                            .frame(width: 8, height: 8)
+                            .accessibilityHidden(true)
+                    }
                 }
             }
-            .frame(minHeight: 40, alignment: .top)
-            .layoutPriority(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.vertical, 2)
         .contentShape(Rectangle())
