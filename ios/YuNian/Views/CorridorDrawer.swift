@@ -31,6 +31,8 @@ struct CorridorDrawer: View {
     var onNewConversation: () -> Void
     /// 打开设置（跳「我」）。
     var onOpenSettings: () -> Void
+    /// 打开群聊列表（第 276 轮）。
+    var onOpenGroups: () -> Void
     /// 点遮罩或选中某项后关闭。
     var onClose: () -> Void
 
@@ -48,6 +50,12 @@ struct CorridorDrawer: View {
                       subtitle: "去通讯录选一位角色",
                       c: c,
                       action: onNewConversation)
+
+            actionRow(icon: "person.3",
+                      title: "群聊",
+                      subtitle: "多位角色一起聊",
+                      c: c,
+                      action: onOpenGroups)
 
             Divider().opacity(0.5).padding(.leading, 20)
 

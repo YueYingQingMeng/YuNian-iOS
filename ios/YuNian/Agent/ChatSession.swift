@@ -257,9 +257,38 @@ final class ChatSession: ObservableObject {
 
     private let log = Logger(subsystem: "com.yunian.ai", category: "chat")
 
-    init(companionId: Int64? = nil) {
+    /// 会话类型（第 276 轮）。
+    ///
+    /// 群聊复用同一个 `ChatSession`，只是把 `conversationId` 当群 id、
+    /// 类型换成 `.group` —— 消息落库与历史装载都跟着走，
+    /// 不需要第二套聊天实现（那会让群聊与单聊的功能逐渐分叉）。
+    let conversationType: MessageRepository.ConversationType
+
+    /// 这一轮的**发言者**（群聊用）。
+    ///
+    /// ## 为什么必须与 `companionId` 分开
+    ///
+    /// `companionId` 在单聊里同时是三个东西：会话 id、人设 id、消息的
+    /// `conversationId`。群聊里这三者不同：
+    /// - 会话 id = 群 id（消息落在哪个会话）
+    /// - 人设 id = 当前发言的成员（引擎按它加载人设）
+    ///
+    /// 混用会让「群消息被写进某个角色的私聊里」
+    /// 或者「所有成员都用同一个人的口吻说话」—— 两种都很难看出来。
+    ///
+    /// `nil` = 单聊，发言者就是 `companionId`（行为与之前逐字一致）。
+    let speakerId: Int64?
+
+    init(companionId: Int64? = nil,
+         conversationType: MessageRepository.ConversationType = .chat,
+         speakerId: Int64? = nil) {
         self.companionId = companionId
+        self.conversationType = conversationType
+        self.speakerId = speakerId
     }
+
+    /// 人设 / 工具 / 安全门都用这个 —— 群聊时是发言者，单聊时是角色本身。
+    private var personaId: Int64? { speakerId ?? companionId }
 
     /// 发送一条用户消息并驱动一轮 Agent 回合。
     /// 把附件落盘，返回文件名（写进 `message_bodies.linkString`）。
@@ -347,7 +376,7 @@ final class ChatSession: ObservableObject {
             let activeEnabled = (try? environment.apiConfigs?.activeConfig()) != nil
             switch ChatInputGuard.evaluate(
                 text: trimmed, database: database,
-                companionId: companionId ?? 0, activeEnabled: activeEnabled
+                companionId: personaId ?? 0, activeEnabled: activeEnabled
             ) {
             case .blocked(let reason):
                 lastError = "内容违规: \(reason)"
@@ -384,9 +413,10 @@ final class ChatSession: ObservableObject {
             do {
                 let storedId = try repo.insert(
                     conversationId: conversationId,
-                    conversationType: .chat,
+                    conversationType: conversationType,
                     isFromUser: true,
-                    senderId: 0,
+                    // 群聊时记发言成员（单聊恒 0，行为不变）
+                    senderId: personaId.map { $0 } ?? 0,
                     // 附件类型决定落库的 type：无附件 = TEXT，音频 = AUDIO，
                     // 视频 = VIDEO，其余（图片）= IMAGE。与 Android 的枚举名一致。
                     type: attachmentFileName == nil ? Self.textType
@@ -438,7 +468,7 @@ final class ChatSession: ObservableObject {
         environment.syncRuntimeConfig()
         if let database = environment.database {
             WorldbookRuntimeSync.syncActiveToRuntime(
-                runtime, database: database, companionId: companionId ?? 0
+                runtime, database: database, companionId: personaId ?? 0
             )
         }
 
@@ -758,7 +788,7 @@ final class ChatSession: ObservableObject {
         let receipt = TurnReceipt(
             turnId: turnId,
             timestamp: Int64(Date().timeIntervalSince1970 * 1000),
-            companionId: companionId ?? 0,
+            companionId: personaId ?? 0,
             provider: route?.provider ?? "",
             model: route?.model ?? "",
             segments: manifest.segments,
@@ -778,7 +808,7 @@ final class ChatSession: ObservableObject {
         TurnReceiptStore.saveAudit(receipt, database: environment.database)
         if let usage {
             TurnReceiptStore.recordTokenUsage(usage,
-                                              companionId: companionId ?? 0,
+                                              companionId: personaId ?? 0,
                                               database: environment.database)
         }
     }
@@ -1251,9 +1281,10 @@ final class ChatSession: ObservableObject {
         do {
             let storedId = try repo.insert(
                 conversationId: companionId ?? 0,
-                conversationType: .chat,
+                conversationType: conversationType,
                 isFromUser: isFromUser,
-                senderId: 0,
+                // 群聊时记发言成员（单聊恒 0，行为不变）
+                    senderId: personaId.map { $0 } ?? 0,
                 type: Self.textType,
                 content: text,
                 searchContent: ""
@@ -1345,9 +1376,10 @@ final class ChatSession: ObservableObject {
                 // 渲染层对"正文为空但有思考过程"的消息不画气泡（见 ChatView）。
                 let storedId = try repo.insert(
                     conversationId: companionId ?? 0,
-                    conversationType: .chat,
+                    conversationType: conversationType,
                     isFromUser: false,
-                    senderId: 0,
+                    // 群聊时记发言成员（单聊恒 0，行为不变）
+                    senderId: personaId.map { $0 } ?? 0,
                     type: Self.textType,
                     content: text,
                     searchContent: text,
@@ -1377,9 +1409,10 @@ final class ChatSession: ObservableObject {
                 if !reasoning.isEmpty {
                     _ = try repo.insert(
                         conversationId: companionId ?? 0,
-                        conversationType: .chat,
+                        conversationType: conversationType,
                         isFromUser: false,
-                        senderId: 0,
+                        // 群聊时记发言成员（单聊恒 0，行为不变）
+                    senderId: personaId.map { $0 } ?? 0,
                         type: Self.reasoningType,
                         content: reasoning,
                         searchContent: "",
@@ -1491,7 +1524,7 @@ final class ChatSession: ObservableObject {
         guard companionId != nil else { return }     // 未绑定伴侣无从查
         guard let repo = messageRepository(for: environment) else { return }
         guard let rows = try? repo.history(
-            conversationId: companionId ?? 0, type: .chat, limit: limit) else { return }
+            conversationId: companionId ?? 0, type: conversationType, limit: limit) else { return }
         guard !rows.isEmpty else { return }
 
         // ⚠️ 去重必须优先按**库行 id**。
@@ -1648,9 +1681,10 @@ final class ChatSession: ObservableObject {
         do {
             let messageId = try repo.insert(
                 conversationId: companionId ?? 0,
-                conversationType: .chat,
+                conversationType: conversationType,
                 isFromUser: false,
-                senderId: 0,
+                // 群聊时记发言成员（单聊恒 0，行为不变）
+                    senderId: personaId.map { $0 } ?? 0,
                 type: Self.imageType,
                 content: "[图片]",
                 searchContent: prompt

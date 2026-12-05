@@ -419,4 +419,88 @@ struct ConversationRepository {
             }
         }
     }
+    // MARK: - 群聊（第 276 轮）
+
+    /// 建一个群。`companionIds` 至少 2 个才算群。
+    ///
+    /// 返回新群的 id。表结构来自 Android（`chat_groups` 与 Room 共用），
+    /// 这里只写既有列，**不新增列**。
+    @discardableResult
+    func createGroup(name: String, companionIds: [Int64]) throws -> Int64 {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 名字是 NOT NULL 列，空串合法但难看 —— 给一个可读兜底。
+        let finalName = trimmed.isEmpty ? "未命名群聊" : trimmed
+        // `companionIds` 是 JSON 数组文本（与 Android `TypeConverter` 同格式）。
+        let idsJson = (try? JSONSerialization.data(withJSONObject: companionIds))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+
+        return try database.pool.write { db in
+            try db.execute(sql: """
+            INSERT INTO chat_groups (name, avatarUrl, companionIds, createdAt, updatedAt)
+            VALUES (?, NULL, ?, ?, ?)
+            """, arguments: [finalName, idsJson, now, now])
+            return db.lastInsertedRowID
+        }
+    }
+
+    /// 读一个群的成员 id 列表（按存进去的顺序）。
+    ///
+    /// 坏 JSON 返回空数组而不是崩 —— 备份恢复来的数据可能不是我们写的。
+    func groupMemberIds(groupId: Int64) throws -> [Int64] {
+        try database.pool.read { db in
+            guard let raw = try String.fetchOne(db, sql: """
+                SELECT companionIds FROM chat_groups WHERE id = ?
+                """, arguments: [groupId]) else { return [] }
+            return Self.decodeIds(raw)
+        }
+    }
+
+    /// 改群名与成员。
+    func updateGroup(groupId: Int64, name: String, companionIds: [Int64]) throws {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalName = trimmed.isEmpty ? "未命名群聊" : trimmed
+        let idsJson = (try? JSONSerialization.data(withJSONObject: companionIds))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        try database.pool.write { db in
+            try db.execute(sql: """
+            UPDATE chat_groups SET name = ?, companionIds = ?, updatedAt = ? WHERE id = ?
+            """, arguments: [finalName, idsJson, now, groupId])
+        }
+    }
+
+    /// 删群：**连消息一起删**。
+    ///
+    /// `messages` 对 `chat_groups` 没有外键（`conversationId` 只是个数），
+    /// 所以不显式清的话会留下一堆"没有人认领"的群消息 ——
+    /// 它们会继续出现在全局搜索里，永远删不掉。
+    @discardableResult
+    func deleteGroup(groupId: Int64, messages: MessageRepository?) throws -> Int {
+        if let messages {
+            try messages.deleteForConversation(conversationId: groupId, type: .group)
+        }
+        return try database.pool.write { db in
+            try db.execute(sql: """
+                DELETE FROM conversation_summary WHERE sessionId = ? AND sessionType = 'group'
+                """, arguments: [groupId])
+            try db.execute(sql: "DELETE FROM chat_groups WHERE id = ?", arguments: [groupId])
+            return db.changesCount
+        }
+    }
+
+    /// `[1,2,3]` → `[1, 2, 3]`。坏输入返回空数组。
+    static func decodeIds(_ raw: String) -> [Int64] {
+        guard let data = raw.data(using: .utf8),
+              let array = try? JSONSerialization.jsonObject(with: data) as? [Any] else {
+            return []
+        }
+        return array.compactMap { ($0 as? NSNumber)?.int64Value }
+    }
+
+    /// `[1,2,3]` → `"[1,2,3]"`。与 `decodeIds` 成对。
+    static func encodeIds(_ ids: [Int64]) -> String {
+        (try? JSONSerialization.data(withJSONObject: ids))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+    }
 }

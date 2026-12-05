@@ -1,0 +1,67 @@
+import Foundation
+
+/// 群聊的轮转编排（第 276 轮）。
+///
+/// # 为什么轮转在 iOS 侧
+///
+/// 引擎的 `run_turn` **只接受一个 `companion_id`** —— 它没有「一轮里多个角色
+/// 依次发言」的概念。但引擎已经给了三样群聊原语：
+///
+/// | 原语 | 作用 |
+/// |---|---|
+/// | `group_id` | 让记忆走 `GROUP` 作用域，而不是某个角色私有的 |
+/// | `companion_name_map_json` | 渲染成「群聊成员：ID 1 = 小鱼、ID 2 = 阿岚」 |
+/// | `system_prompt` 覆盖 | 单轮换人格 |
+///
+/// 所以做法是：**用户发一句 → 依次给每个成员调一次 `run_turn`**，
+/// 每次都带同一个 `group_id` 与全体成员的 name map。
+/// 这样每个角色都能"看见"群里的人是谁，以及之前所有成员的发言
+/// （因为历史里已经包含了它们）。
+///
+/// ⚠️ **不能改 `PromptOrchestratorOptions`** —— 那是 UniFFI Record、跨端共享，
+/// 加字段会让 Android 两处手写构造编译不过。
+///
+/// # 为什么不是并发
+///
+/// 并发调用会让后一个角色看不到前一个角色的发言（历史快照在调用时定下）。
+/// 群聊的观感恰恰依赖"接着说"——所以必须串行。
+enum GroupChatOrchestrator {
+
+    /// 一个成员（id + 名字）。名字用于 `companion_name_map_json`。
+    struct Member: Equatable {
+        var id: Int64
+        var name: String
+    }
+
+    /// 把成员编成引擎要的 `{"1":"小鱼","2":"阿岚"}`。
+    ///
+    /// 键必须是**字符串**：Rust 侧 `map.as_object()` 的键只能是字符串。
+    /// 传 `{1: "小鱼"}` 会被 `serde_json` 拒绝，然后 name map 静默失效 ——
+    /// 群里每个角色都会看不见其他人。
+    static func nameMapJSON(_ members: [Member]) -> String {
+        var map: [String: String] = [:]
+        for member in members {
+            map[String(member.id)] = member.name
+        }
+        return (try? JSONSerialization.data(withJSONObject: map))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+    }
+
+    /// 发言顺序。
+    ///
+    /// ## 为什么按"活跃度"而不是固定顺序
+    ///
+    /// 固定顺序（永远 A → B → C）两次就腻了，而且第一个角色永远抢到话头。
+    /// 这里用**轮转起点**：每次把上一次第一个发言的人挪到队尾，
+    /// 于是每次都有人开头不一样，同时顺序仍然可预测（不是随机）。
+    ///
+    /// 随机顺序会让同一个群每次对话结构都不同，用户会觉得"它今天有点怪"。
+    static func speakingOrder(_ members: [Member], turnIndex: Int) -> [Member] {
+        guard members.count > 1 else { return members }
+        let offset = turnIndex % members.count
+        return Array(members[offset...] + members[..<offset])
+    }
+
+    /// 群里该用哪种分段。群聊逐句说更像真人对话（`simple` 会把几句话并成一段）。
+    static let segmentMode = "group"
+}

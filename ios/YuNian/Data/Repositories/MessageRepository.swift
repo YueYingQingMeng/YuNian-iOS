@@ -218,7 +218,7 @@ final class MessageRepository {
             ]
             if let before {
                 sql = """
-                    SELECT m.id, m.isFromUser, m.timestamp, m.type, m.turnId,
+                    SELECT m.id, m.isFromUser, m.senderId, m.timestamp, m.type, m.turnId,
                            b.content, b.searchContent, b.linkString
                     FROM messages m
                     LEFT JOIN message_bodies b ON b.messageId = m.id
@@ -230,7 +230,7 @@ final class MessageRepository {
                 args = [conversationId, type.rawValue, before, limit]
             } else {
                 sql = """
-                    SELECT m.id, m.isFromUser, m.timestamp, m.type, m.turnId,
+                    SELECT m.id, m.isFromUser, m.senderId, m.timestamp, m.type, m.turnId,
                            b.content, b.searchContent, b.linkString
                     FROM messages m
                     LEFT JOIN message_bodies b ON b.messageId = m.id
@@ -249,7 +249,8 @@ final class MessageRepository {
                     turnId: r["turnId"] as String?,
                     content: r["content"] as String? ?? "",
                     searchContent: r["searchContent"] as String?,
-                    linkString: r["linkString"] as String?
+                    linkString: r["linkString"] as String?,
+                    senderId: r["senderId"] as Int64? ?? 0
                 )
             }
             .reversed()      // 翻成升序
@@ -269,6 +270,12 @@ final class MessageRepository {
         /// 附件路径/字节的载体。Android 存文件绝对路径；
         /// iOS 侧当前生图不落库，故为空。
         var linkString: String?
+        /// 发言者 id（第 276 轮，群聊需要）。
+        ///
+        /// 单聊里两端的 senderId 都是 0（靠 `isFromUser` 区分），
+        /// 群聊里助手侧的 senderId 记的是**发言成员的 companionId** ——
+        /// 不返回它，群消息就分不出是谁说的。
+        var senderId: Int64 = 0
     }
 
     /// 只更新 `message_bodies.linkString`（第 167 轮）。

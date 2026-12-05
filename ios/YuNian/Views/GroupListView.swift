@@ -1,0 +1,292 @@
+import SwiftUI
+
+/// 群聊列表 + 建群（第 276 轮）。
+///
+/// # 为什么单独一页而不是塞进会话列表
+///
+/// 会话列表的行结构是「一个角色 → 一条会话」，群聊的数据形态不同
+/// （一个群 → 多个成员 → 一条共享会话）。混在一起列表逻辑会打结：
+/// 未读数、置顶、免打扰都要分两套语义。
+///
+/// Aru 也是分开的：`polaris.group` 是独立模块，走廊里「群聊」是一个单独入口。
+///
+/// # 入口
+///
+/// 抽屉「走廊」里加一项「群聊」——与 Aru 的走廊结构一致。
+struct GroupListView: View {
+
+    @EnvironmentObject private var environment: AppEnvironment
+    @Environment(\.colorScheme) private var scheme
+
+    @State private var groups: [ConversationRepository.GroupRow] = []
+    @State private var companions: [CompanionRepository.Companion] = []
+    @State private var showCreator = false
+    @State private var notice: String?
+    @State private var deleteTarget: ConversationRepository.GroupRow?
+
+    var body: some View {
+        let c = YNTheme.palette(scheme)
+        return List {
+            YNPageHeader(kicker: "多人对话", title: "群聊")
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+
+            if groups.isEmpty {
+                Section {
+                    Button {
+                        showCreator = true
+                    } label: {
+                        Label("建一个群", systemImage: "person.3")
+                    }
+                    .disabled(companions.count < 2)
+                } footer: {
+                    Text(companions.count < 2
+                         ? "群聊至少需要 2 位角色。先去通讯录建几位。"
+                         : "群聊里每个角色会依次回应，彼此能看见对方的发言。")
+                }
+            } else {
+                Section {
+                    ForEach(groups) { group in
+                        NavigationLink {
+                            GroupChatView(groupId: group.groupId)
+                        } label: {
+                            HStack(spacing: YNTheme.Space.md) {
+                                // 群头像：用第一个成员的首字（与角色头像同一套渲染）。
+                                CompanionAvatar(avatarURL: group.avatarUrl,
+                                                name: group.name, size: 44)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(group.name)
+                                        .font(.body.weight(.medium))
+                                        .foregroundStyle(c.textPrimary)
+                                        .lineLimit(1)
+                                    Text(group.memberLine)
+                                        .font(.subheadline)
+                                        .foregroundStyle(c.textSecondary)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.vertical, 3)
+                        }
+                        .swipeActions(edge: .trailing) {
+                            Button(role: .destructive) {
+                                deleteTarget = group
+                            } label: {
+                                Label("删除", systemImage: "trash")
+                            }
+                        }
+                    }
+                }
+            }
+
+            if let notice {
+                Section { Text(notice).font(.caption).foregroundStyle(c.textSecondary) }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(YNCanvas())
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
+        .tint(c.accent)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    showCreator = true
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .disabled(companions.count < 2)
+                .accessibilityLabel("建群")
+            }
+        }
+        .sheet(isPresented: $showCreator) {
+            NavigationStack {
+                GroupCreatorView(companions: companions) {
+                    reload()
+                }
+                .environmentObject(environment)
+            }
+        }
+        .confirmationDialog("删除「\(deleteTarget?.name ?? "")」？",
+                            isPresented: Binding(get: { deleteTarget != nil },
+                                                 set: { if !$0 { deleteTarget = nil } }),
+                            titleVisibility: .visible) {
+            Button("删除群聊与全部消息", role: .destructive) {
+                if let target = deleteTarget { deleteGroup(target) }
+            }
+            Button("取消", role: .cancel) { deleteTarget = nil }
+        } message: {
+            Text("群和里面的消息都会消失，成员角色本身不受影响。")
+        }
+        .onAppear(perform: reload)
+    }
+
+    // MARK: - 动作
+
+    private func reload() {
+        companions = (try? environment.companions?.fetchAll()) ?? []
+        guard let database = environment.database else {
+            // 数据库没就绪时 `groups` 保持原值 —— 不要清空。
+            // 清空会让已经存在的群"消失"，看起来像数据丢了。
+            notice = "数据库还没准备好"
+            return
+        }
+        do {
+            groups = try ConversationRepository(database: database).groupRows()
+        } catch {
+            notice = "读取群聊失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func createGroup(name: String, ids: [Int64]) {
+        // ⚠️ 不能 `guard ... else { return }` —— 那样失败是**静默**的：
+        // 界面停在原地，用户以为按钮没响应，实际上数据库还没就绪。
+        // 真机上就撞过一次「点了创建什么也没发生」。
+        guard let database = environment.database else {
+            notice = "数据库还没准备好，请稍后再试"
+            return
+        }
+        do {
+            let groupId = try ConversationRepository(database: database)
+                .createGroup(name: name, companionIds: ids)
+            // 复核：写完后**真的读一遍**。
+            //
+            // 不读的话，"写成功但读不到"这种状态会一直藏着 ——
+            // 真机上出现过：界面显示创建成功，重开 App 群没了。
+            let saved = try ConversationRepository(database: database).groupRows()
+            guard saved.contains(where: { $0.groupId == groupId }) else {
+                notice = "创建后没读到这个群（可能被其它操作回滚了），请重试"
+                return
+            }
+            showCreator = false
+            reload()
+            notice = "已创建「\(saved.first { $0.groupId == groupId }?.name ?? name)」，进去说第一句吧"
+        } catch {
+            notice = "创建失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func deleteGroup(_ group: ConversationRepository.GroupRow) {
+        guard let database = environment.database else {
+            notice = "数据库还没准备好，请稍后再试"
+            return
+        }
+        let repository = ConversationRepository(database: database)
+        do {
+            // 连消息一起删 —— `messages` 对 `chat_groups` 没有外键，
+            // 不清的话会留下一堆没人认领的群消息，永远删不掉。
+            _ = try repository.deleteGroup(groupId: group.groupId,
+                                           messages: environment.messages)
+            deleteTarget = nil
+            reload()
+        } catch {
+            notice = "删除失败：\(error.localizedDescription)"
+        }
+    }
+}
+
+/// 建群：选名字 + 勾成员。
+struct GroupCreatorView: View {
+
+    let companions: [CompanionRepository.Companion]
+    /// 创建成功后的回调（父视图重新读列表）。
+    var onCreated: () -> Void
+
+    @EnvironmentObject private var environment: AppEnvironment
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var name = ""
+    @State private var selected: Set<Int64> = []
+    @State private var errorText: String?
+
+    var body: some View {
+        let c = YNTheme.palette(scheme)
+        return List(selection: $selected) {
+            Section {
+                TextField("群名（可留空）", text: $name)
+            } footer: {
+                Text("留空会自动叫「未命名群聊」。")
+            }
+
+            // ⚠️ 用 List 的**原生多选**（`List(selection:)` + `.tag`），
+            // 不要自己用 Button + 手绘 checkbox。
+            //
+            // 真机上撞过：`Button` 放在 List 行里，点击会被 List 自己的
+            // 选择机制截走 —— 表现是"点一下进了多选态，但没选中"，
+            // 按钮永远是灰的，用户完全没法建群。
+            Section {
+                ForEach(companions) { companion in
+                    HStack(spacing: 12) {
+                        CompanionAvatar(avatarURL: companion.avatarUrl,
+                                        name: companion.name, size: 30)
+                        Text(companion.name)
+                            .foregroundStyle(c.textPrimary)
+                        Spacer(minLength: 0)
+                    }
+                    // `.tag` 是原生多选的锚点 —— 少了它选不上。
+                    .tag(companion.id)
+                }
+            } header: {
+                HStack {
+                    Text("成员")
+                    Spacer()
+                    Text("已选 \(selected.count)")
+                        .font(.caption)
+                        .foregroundStyle(c.textSecondary)
+                }
+            } footer: {
+                Text("至少选 2 位。发言顺序每轮会轮转 —— 不是固定谁先开口。")
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(YNCanvas())
+        .navigationTitle("建群")
+        .navigationBarTitleDisplayMode(.inline)
+        .tint(c.accent)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("取消") { dismiss() }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("创建") { create() }
+                    .disabled(selected.count < 2)
+            }
+        }
+    }
+
+    /// 在 sheet **内部**落库。
+    ///
+    /// ⚠️ 之前是 `onConfirm` 闭包回调父视图去写 —— 结果点「创建」什么也没发生：
+    /// sheet 里的 toolbar 按钮触发的闭包不总能可靠跨层执行。
+    /// 写在自己这一层就没有跨层问题，父视图只负责在 `onCreated` 里重读列表。
+    private func create() {
+        guard let database = environment.database else {
+            errorText = "数据库还没准备好，请稍后再试"
+            return
+        }
+        // 按 companions 的顺序（不是 Set 的顺序）——
+        // Set 的顺序不稳定，那会让"谁先发言"每次都不一样。
+        let ids = companions.map(\.id).filter { selected.contains($0) }
+        guard ids.count >= 2 else {
+            errorText = "至少选 2 位角色"
+            return
+        }
+        do {
+            let repository = ConversationRepository(database: database)
+            let groupId = try repository.createGroup(name: name, companionIds: ids)
+            // 写后复核：真读一遍，确认它在那儿。
+            let saved = try repository.groupRows()
+            guard saved.contains(where: { $0.groupId == groupId }) else {
+                errorText = "创建后没读到这个群，请重试"
+                return
+            }
+            onCreated()
+            dismiss()
+        } catch {
+            errorText = "创建失败：\(error.localizedDescription)"
+        }
+    }
+}

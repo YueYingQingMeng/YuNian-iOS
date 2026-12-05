@@ -42,6 +42,8 @@ struct ConversationsView: View {
     /// `NavigationLink` —— 抽屉活在导航栈外层的 ZStack 里，包一层 Link
     /// 会得到一个"点了没反应"的链接。
     @State private var drawerChatTarget: Int64?
+    /// 抽屉里点「群聊」→ 推群列表。
+    @State private var drawerGroupTarget = false
 
     /// 置顶 / 免打扰的会话 id，存 `app_meta`（读写集中在 `ConversationFlagsStore`）。
     /// 置顶数组**最新的排最前** —— 列表的置顶区就按这个顺序排。
@@ -212,6 +214,7 @@ struct ConversationsView: View {
                         onOpenConversation: { id in drawerChatTarget = id },
                         onNewConversation: { onSwitchToContacts() },
                         onOpenSettings: { onSwitchToMe() },
+                        onOpenGroups: { drawerGroupTarget = true },
                         onClose: { closeDrawer() }
                     )
                     .frame(width: UIScreen.main.bounds.width * 0.78)
@@ -221,6 +224,9 @@ struct ConversationsView: View {
             }
             .navigationDestination(item: $drawerChatTarget) { id in
                 ChatView(companionId: id)
+            }
+            .navigationDestination(isPresented: $drawerGroupTarget) {
+                GroupListView()
             }
             // 大标题交回系统（`.largeTitle` = 34pt 粗体，与设计要的量级一致）。
             //
