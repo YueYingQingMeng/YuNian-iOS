@@ -222,8 +222,12 @@ struct ConversationsView: View {
             .navigationDestination(item: $drawerChatTarget) { id in
                 ChatView(companionId: id)
             }
-            // 大标题交回系统（`.largeTitle` = 34pt 粗体，与设计要的量级一致），
-            // 计数放工具栏尾部 —— 都不参与内容行宽计算。
+            // 大标题交回系统（`.largeTitle` = 34pt 粗体，与设计要的量级一致）。
+            //
+            // ⚠️ 计数**不放在这里**：第 222 轮踩过 —— 自绘页头放进 `List` 页头后，
+            // 真机上标题被切掉第一个字、右侧计数被切到屏幕外
+            // （`Spacer + fixedSize` 让整行超宽后被居中裁掉）。
+            // 现在计数在 `.topBarTrailing` 的胶囊旁边，那里由系统管几何。
             .navigationTitle("对话")
             .navigationBarTitleDisplayMode(.large)
             // 抽屉打开时藏掉导航栏。
@@ -233,8 +237,12 @@ struct ConversationsView: View {
             // 底栏同理：它也属于 TabView 的 chrome，会浮在抽屉上。
             .toolbar(drawerOpen ? .hidden : .visible, for: .tabBar)
             .toolbar {
+                // ── 左：汉堡单独一个 ──
+                //
+                // Aru 的走廊入口就是这样：左上一个按钮，不与别的挤在一起。
+                // 之前它和搜索并列，两个圆钮贴边，看起来像"两个同级操作"，
+                // 而实际上一个是导航、一个是查找 —— 语义不同，位置也该分开。
                 ToolbarItem(placement: .topBarLeading) {
-                    // 抽屉（第 272 轮）：Aru 的「走廊」在会话列表左上角。
                     Button {
                         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
                             drawerOpen = true
@@ -244,7 +252,17 @@ struct ConversationsView: View {
                     }
                     .accessibilityLabel("打开走廊")
                 }
-                ToolbarItem(placement: .topBarLeading) {
+
+                // ── 右：新建 + 搜索（系统合并成一个胶囊）+ 计数 ──
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        onSwitchToContacts()
+                    } label: {
+                        Image(systemName: "square.and.pencil")
+                    }
+                    .accessibilityLabel("新建对话")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     // 全局搜索（第 262 轮）：会话列表的搜索只匹配角色名与最后一条，
                     // 聊天内搜索只在当前会话 —— 想找"上周说过的那句话"两边都做不到。
                     NavigationLink {
@@ -255,12 +273,26 @@ struct ConversationsView: View {
                     .accessibilityLabel("搜索所有聊天记录")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
+                    // 计数：只显示数字，不显示「个 / 未读」这类字 ——
+                    // 它现在挨着两个按钮，长文案会把胶囊撑得很宽。
+                    // 「几个会话」靠上下文已经清楚了；未读用一个小点表示。
                     if !rows.isEmpty {
-                        Text(unreadTotal > 0 ? "\(rows.count) 个 · \(unreadTotal) 未读"
-                                             : "\(rows.count) 个")
-                            .font(.footnote)
-                            .foregroundStyle(c.textTertiary)
-                            .monospacedDigit()
+                        HStack(spacing: 3) {
+                            Text("\(rows.count)")
+                                .font(.footnote.weight(.medium))
+                                .monospacedDigit()
+                            if unreadTotal > 0 {
+                                Circle()
+                                    .fill(c.accent)
+                                    .frame(width: 6, height: 6)
+                            }
+                        }
+                        .foregroundStyle(c.textTertiary)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(
+                            unreadTotal > 0 ? "\(rows.count) 个会话，\(unreadTotal) 个未读"
+                                            : "\(rows.count) 个会话"
+                        )
                     }
                 }
             }
