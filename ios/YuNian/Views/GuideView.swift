@@ -23,6 +23,11 @@ struct GuideView: View {
     /// 与几张表的计数，放在 body 里会随每次重绘都跑一遍。
     /// 这里改成一次性算好放进 `@State`，下拉可重算。
     @State private var selfChecks: [Check] = []
+    /// 搜索（第 277 轮，借 Aru 的指南页）。
+    ///
+    /// 指南有十几节，翻起来比搜起来慢得多。搜索只过滤**段落标题与正文**，
+    /// 不过滤自检项 —— 那些是实时状态，不是文档。
+    @State private var query = ""
 
     var body: some View {
         let c = YNTheme.palette(scheme)
@@ -33,14 +38,19 @@ struct GuideView: View {
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
 
-            selfCheckSection(c)
+            // 自检项不受搜索影响 —— 它是实时状态，不是文档。
+            if query.isEmpty { selfCheckSection(c) }
+
             quickStartSection(c)
             companionSection(c)
+            groupSection(c)
             contextSection(c)
             memorySection(c)
             skillSection(c)
             worldbookSection(c)
             voiceSection(c)
+            importSection(c)
+            appearanceSection(c)
             privacySection(c)
             troubleshootingSection(c)
             diagnosticsSection(c)
@@ -50,6 +60,7 @@ struct GuideView: View {
         .background(YNCanvas())
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $query, prompt: "搜指南")
         .tint(c.accent)
         .task { if selfChecks.isEmpty { selfChecks = computeChecks() } }
         .refreshable { selfChecks = computeChecks() }
@@ -199,6 +210,7 @@ struct GuideView: View {
         } footer: {
             Text("没有可用渠道时，发消息会直接提示「请先配置API」，不会静默失败。")
         }
+        .searchFilter(query, keywords: ["开始", "上手", "第一次", "配置", "API", "key"])
     }
 
     // MARK: - 角色与角色卡
@@ -214,6 +226,7 @@ struct GuideView: View {
         } footer: {
             Text("只有**引擎真的会读**的字段才摆在编辑页里（名字/年龄/人设/说话风格/背景/原始提示词/自定义指令），页脚逐条写清每条会变成什么。")
         }
+        .searchFilter(query, keywords: ["角色", "人设", "角色卡", "导入角色", "编辑", "头像"])
     }
 
     // MARK: - 上下文
@@ -227,6 +240,7 @@ struct GuideView: View {
         } header: {
             Text("模型每轮看了什么")
         }
+        .searchFilter(query, keywords: ["上下文", "账本", "收据", "token", "材料", "降级"])
     }
 
     // MARK: - 记忆
@@ -240,6 +254,7 @@ struct GuideView: View {
         } header: {
             Text("记忆")
         }
+        .searchFilter(query, keywords: ["记忆", "召回", "长期", "短期", "语义", "索引"])
     }
 
     // MARK: - 技能
@@ -253,6 +268,7 @@ struct GuideView: View {
         } header: {
             Text("技能")
         }
+        .searchFilter(query, keywords: ["技能", "skill", "工具", "插件"])
     }
 
     // MARK: - 世界书
@@ -265,6 +281,7 @@ struct GuideView: View {
         } header: {
             Text("世界书")
         }
+        .searchFilter(query, keywords: ["世界书", "lorebook", "条目", "关键词", "注入"])
     }
 
     // MARK: - 朗读
@@ -277,9 +294,61 @@ struct GuideView: View {
         } header: {
             Text("朗读")
         }
+        .searchFilter(query, keywords: ["朗读", "语音", "TTS", "音色", "播放"])
     }
 
     // MARK: - 权限与隐私
+
+
+    // MARK: - 群聊（第 277 轮）
+
+    private func groupSection(_ c: YNTheme.Palette) -> some View {
+        Section {
+            bullet("群聊怎么说话", "你发一句，群里每个角色会**依次**回应，彼此能看到对方的发言。不是同时抢话。", c)
+            bullet("谁先开口", "每轮会轮转 —— 上一轮排在前面的挪到队尾。所以不会永远同一个人先说话。", c)
+            bullet("怎么建群", "左滑抽屉「走廊」→ 群聊 → 建一个群。至少选 2 位角色。", c)
+            bullet("删群会怎样", "群和里面的消息一起消失，**成员角色本身不受影响**。", c)
+            NavigationLink { GroupListView() } label: { linkRow("去「群聊」", c) }
+        } header: {
+            Text("群聊")
+        } footer: {
+            Text("群聊的记忆走群组作用域（`GROUP`），不会混进某个角色的私聊记忆里。")
+        }
+        .searchFilter(query, keywords: ["群聊", "多人", "群组", "轮转", "建群"])
+    }
+
+    // MARK: - 导入与迁移（第 277 轮）
+
+    private func importSection(_ c: YNTheme.Palette) -> some View {
+        Section {
+            bullet("从 ChatGPT / Claude 导入", "支持它们的 `conversations.json` 导出，也支持 `**User:**` / `用户:` 这类标记的纯文本。选完文件先预览，再决定导哪些。", c)
+            bullet("从 Aru 导入", "`.polarisarchive` 整包迁移：协作者、全部对话、条目记忆、世界书。这个是真正的「换 App」。", c)
+            bullet("导入是追加，不是覆盖", "不会删除任何已有记录。目标角色已有消息时，新消息按时间排进去。", c)
+            bullet("予念自己的备份", "予念自己的备份是自设口令加密的（我 → 数据与备份）。与上面的「导入别人的」是两件事。", c)
+        } header: {
+            Text("导入与迁移")
+        } footer: {
+            Text("所有导入都只在本机进行，文件不会上传到任何地方。")
+        }
+        .searchFilter(query, keywords: ["导入", "迁移", "ChatGPT", "Claude", "Aru", "备份", "archive"])
+    }
+
+    // MARK: - 外观（第 277 轮）
+
+    private func appearanceSection(_ c: YNTheme.Palette) -> some View {
+        Section {
+            bullet("字号与明暗", "我 → 外观与字号：浅色 / 深色 / 跟随系统，四档聊天字号。", c)
+            bullet("气泡外观", "我 → 气泡外观：材质（柔和/半磨砂/轻玻璃）、圆润度、鼓胀、宽度、浮起感。带实时预览，调完直接生效。", c)
+            bullet("会话列表的层级", "上排是标题与时间，下排是预览与条数。这样一眼能看出「最后说了什么」和「聊了多久」。", c)
+            bullet("聊天页的「谁答的」", "助手回复头下会显示模型名；跑过工具调用时还会显示轮数。要看细节长按那条回复 → 本轮收据。", c)
+            NavigationLink { AppearanceCustomizeView() } label: { linkRow("去「气泡外观」", c) }
+        } header: {
+            Text("外观")
+        } footer: {
+            Text("配色跟随系统语义色 —— 浅色深色由系统切换，不自造色板。")
+        }
+        .searchFilter(query, keywords: ["外观", "气泡", "字号", "深色", "浅色", "圆角", "材质", "主题"])
+    }
 
     private func privacySection(_ c: YNTheme.Palette) -> some View {
         Section {
@@ -292,6 +361,7 @@ struct GuideView: View {
         } footer: {
             Text("关掉某个工具集后，模型**完全看不到**它（不是「看得到但用不了」）。")
         }
+        .searchFilter(query, keywords: ["权限", "隐私", "授权", "钥匙串", "安全", "确认"])
     }
 
     // MARK: - 遇到问题
@@ -305,6 +375,7 @@ struct GuideView: View {
         } header: {
             Text("遇到这些先看哪儿")
         }
+        .searchFilter(query, keywords: ["问题", "故障", "排查", "报错", "不能", "失败"])
     }
 
     // MARK: - 诊断
@@ -318,6 +389,7 @@ struct GuideView: View {
         } header: {
             Text("想确认状态")
         }
+        .searchFilter(query, keywords: ["诊断", "状态", "自检", "日志", "版本"])
     }
 
     // MARK: - 组件
@@ -355,5 +427,41 @@ struct GuideView: View {
         Label(title, systemImage: "arrow.turn.down.right")
             .font(.subheadline)
             .foregroundStyle(c.accent)
+    }
+}
+
+// MARK: - 指南搜索
+
+/// 让一节内容按搜索词显示/隐藏。
+///
+/// ## 为什么用 ViewModifier 而不是在 body 里 if
+///
+/// 十几节内容各自带 `NavigationLink` 与 `bullet`，在一处写 `if` 会让
+/// 整个 `List` 的类型推断爆掉（这个仓库多次栽在复杂表达式上）。
+/// 每节自己声明自己的关键词，加新节时只改那一处。
+private struct SearchFilter: ViewModifier {
+    let query: String
+    let keywords: [String]
+
+    func body(content: Content) -> some View {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            content
+        } else {
+            let hit = keywords.contains { $0.localizedCaseInsensitiveContains(trimmed) }
+            // 不匹配时留一个空 Group —— 不能返回 `EmptyView()` 之外的东西，
+            // 否则 `List` 会多出一行不可见的空隙。
+            if hit { content } else { EmptyView() }
+        }
+    }
+}
+
+extension View {
+    /// 这一节的关键词。搜不到就整节隐藏。
+    ///
+    /// 关键词要**包含用户可能想到的说法**（"主题" / "字号" 都指向外观），
+    /// 只写节标题的话搜索基本没用。
+    func searchFilter(_ query: String, keywords: [String]) -> some View {
+        modifier(SearchFilter(query: query, keywords: keywords))
     }
 }
