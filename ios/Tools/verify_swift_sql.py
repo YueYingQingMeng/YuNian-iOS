@@ -38,6 +38,26 @@ BUSINESS_DIRS = [
     REPO_ROOT / "ios/YuNian/Platform",
 ]
 
+# 查询**别的应用的数据库**的文件。
+#
+# 这类文件里的表名/列名来自对方的导出格式（第 266 轮：Aru 的 `.polarisarchive`
+# 里装的是一份 `database.sqlite`），与 `YuNianSchema.swift` 一点关系都没有。
+# 拿予念的 schema 去对它们，只会得到「no such table: collaborator」这种噪音。
+#
+# 新增条目必须同时满足两条，否则就是真的写错了：
+#   1. 文件里**没有任何**针对予念自己库的 SQL；
+#   2. 被查的库是外部只读的（不能反过来写进去）。
+FOREIGN_SCHEMA_FILES = {
+    "ios/YuNian/Data/AruBackup.swift",
+}
+
+
+def is_foreign_schema(path: Path) -> bool:
+    try:
+        return str(path.relative_to(REPO_ROOT)) in FOREIGN_SCHEMA_FILES
+    except ValueError:
+        return False
+
 
 def read(p: Path) -> str:
     if not p.exists():
@@ -126,6 +146,8 @@ def extract_sql() -> list[tuple[Path, str, dict[str, str]]]:
         if not d.exists():
             continue
         for path in sorted(d.rglob("*.swift")):
+            if is_foreign_schema(path):
+                continue
             src = read(path)
             # 本文件的优先于全局（避免同名局部变量被别处的覆盖）
             merged = dict(global_literals)
@@ -180,6 +202,8 @@ def check_argument_counts() -> list[str]:
         if not d.exists():
             continue
         for path in sorted(d.rglob("*.swift")):
+            if is_foreign_schema(path):
+                continue
             src = read(path)
             rel = path.relative_to(REPO_ROOT)
             literals = _local_literals(src)
@@ -305,6 +329,8 @@ def check_row_accesses(columns: dict[str, set[str]]) -> list[str]:
         if not d.exists():
             continue
         for path in sorted(d.rglob("*.swift")):
+            if is_foreign_schema(path):
+                continue
             src = read(path)
             rel = path.relative_to(REPO_ROOT)
             for m in re.finditer(r'row\["(\w+)"\]', src):
@@ -336,6 +362,8 @@ def check_row_cast_types() -> tuple[int, list[str]]:
         if not d.exists():
             continue
         for path in sorted(d.rglob("*.swift")):
+            if is_foreign_schema(path):
+                continue
             src = read(path)
             rel = path.relative_to(REPO_ROOT)
             for m in pattern.finditer(src):

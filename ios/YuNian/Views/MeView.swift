@@ -612,6 +612,20 @@ struct MeView: View {
                 )
             }
 
+            // 第 266 轮：Aru 的完整备份（协作者 + 对话 + 记忆 + 世界书）。
+            //
+            // 与上一条的区别：那个只搬对话文本，这个连角色人设、
+            // 条目记忆、世界书一起搬 —— 是真正的「换 App」。
+            NavigationLink {
+                AruImportView(onImported: {})
+            } label: {
+                YNSettingsRow(
+                    icon: "shippingbox",
+                    title: "导入 Aru 备份",
+                    subtitle: "从 .polarisarchive 迁移协作者、对话、记忆与世界书。"
+                )
+            }
+
             // 第 207 轮：用量页终于有数据可看 ——
             // `token_usage` 在此之前 iOS 侧只有备份恢复会写，运行时无人写。
             NavigationLink {

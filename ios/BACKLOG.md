@@ -48,6 +48,7 @@
 | B17 | `[x]` **世界书同名导入覆盖确认** | 已完成（2026-12-03）：同名导入先弹确认（覆盖/取消），取消不写库；空名称自动生成「未命名世界书 N」互不覆盖。4 项新测试 | 小 | 单测（确认前不写 / 确认后覆盖 / 匿名不互覆盖） |
 | B18 | `[x]` **角色卡同名导入覆盖确认** | 已完成（2026-12-03）：同名先确认（覆盖并导入/取消），取消不建角色也不写书；空角色名生成唯一序号名。4 项新测试 | 小 | 单测（确认前不写 / 确认后覆盖）+ 真机 |
 | B19 | `[x]` **从别的 App 导入聊天记录** | 已完成（第 265 轮）：ChatGPT / Claude 的 `conversations.json` + Markdown 纯文本。**ChatGPT 只走 `current_node` 那条分支**（全量遍历 `mapping` 会把用户重生成后丢弃的分叉也导进来）；`system`/`tool` 消息不是对话内容要跳过；多选按时间**合并**进同一角色（文本格式没有真实时间，只允许单选）；整批**一个事务**（循环调用 `insert` 会开几百个事务，中断留下半个会话）。顺手修了 `searchHot`/`searchArchived` 不查 `content` 列导致 `StoredMessage.content` 恒为空串的问题 | 中 | 25 项新单测（解析 18 + 落库 7） | 单测 + 模拟器真机实测（导入 → 会话可见 → FTS 可搜） |
+| B20 | `[x]` **导入 Aru 备份（完整迁移）** | 已完成（第 266 轮）：`.polarisarchive` 是标准 ZIP，内含 `database.sqlite`。**自己写的 ZIP 读取器**（零第三方依赖，只支持 stored + deflate）解出 SQLite，只读连接打开，映射 `collaborator → companions`、`message → messages`、`memory_entry → unified_memories`、`world_book → worldbooks`。**软删除的行全部跳过**；一个协作者的多条会话按时间合并；`memoryType` 从中文标签推断、推不出来退回 `SEMANTIC`。角色 + 消息 + 记忆在**一个事务**里，失败不留半个角色。⚠️ 文件选择器**不能用 `UTType(filenameExtension:)`** —— 未注册扩展名拿到的动态类型会让文件被灰掉选不中，实测踩过 | 大 | 21 项新单测（ZIP 5 + 解析 9 + 落库 7） | 单测 + 用**真实 Aru 备份**在模拟器端到端验证（26 条消息 / 2 条记忆 / 1 本世界书全部正确落库且 FTS 可搜） |
 
 ---
 
