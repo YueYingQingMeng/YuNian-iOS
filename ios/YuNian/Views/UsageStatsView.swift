@@ -27,6 +27,12 @@ struct UsageStatsView: View {
         let c = YNTheme.palette(scheme)
 
         List {
+            // 第 270 轮：Aru 的页面骨架（副标题 + 大标题）
+            YNPageHeader(kicker: "用量", title: "Token 消耗")
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+
             if stats.hasAnyData {
                 overviewSection(c)
                 dailySection(c)
@@ -39,7 +45,7 @@ struct UsageStatsView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(YNCanvas())
-        .navigationTitle("用量")
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .tint(c.accent)
         .onAppear(perform: reload)

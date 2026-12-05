@@ -22,6 +22,12 @@ struct DiagnosticsView: View {
         let c = YNTheme.palette(scheme)
 
         List {
+            // 第 270 轮：Aru 的页面骨架（副标题 + 大标题）
+            YNPageHeader(kicker: "自查", title: "诊断")
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+
             buildSection
             runtimeSection
             dataSection
@@ -34,7 +40,7 @@ struct DiagnosticsView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(YNCanvas())
-        .navigationTitle("诊断")
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .tint(c.accent)
         // 组装一次用户上下文预览（含一次记忆召回，故放在 task 里而不是 body 里）
