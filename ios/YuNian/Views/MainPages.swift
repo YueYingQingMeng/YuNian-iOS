@@ -13,6 +13,11 @@ import SwiftUI
 ///
 /// 使用系统 `List` / `NavigationLink`，不把每行包成圆角卡片，也不使用 Liquid Glass。
 struct ConversationsView: View {
+    /// 抽屉里的「新建对话 → 通讯录」与「设置 → 我」需要切底栏 tab。
+    /// 由 `RootView` 注入 —— 视图自己不该知道 tab 有几项。
+    var onSwitchToContacts: () -> Void = {}
+    var onSwitchToMe: () -> Void = {}
+
     @EnvironmentObject private var environment: AppEnvironment
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -31,6 +36,12 @@ struct ConversationsView: View {
     @State private var notice: String?
     /// 首屏入场动画是否已触发（只跑一次，滚动回来不再重放）。
     @State private var appeared = false
+    /// 左侧抽屉「走廊」（第 272 轮，借 Aru 的主入口结构）。
+    @State private var drawerOpen = false
+    /// 抽屉里点某个角色时要推的会话。用 `navigationDestination(item:)` 而不是
+    /// `NavigationLink` —— 抽屉活在导航栈外层的 ZStack 里，包一层 Link
+    /// 会得到一个"点了没反应"的链接。
+    @State private var drawerChatTarget: Int64?
 
     /// 置顶 / 免打扰的会话 id，存 `app_meta`（读写集中在 `ConversationFlagsStore`）。
     /// 置顶数组**最新的排最前** —— 列表的置顶区就按这个顺序排。
@@ -42,6 +53,12 @@ struct ConversationsView: View {
     /// 会把用户已有的置顶 / 免打扰全部清掉。所以分别记录、分别锁写。
     @State private var pinnedLoaded = false
     @State private var mutedLoaded = false
+
+    private func closeDrawer() {
+        withAnimation(reduceMotion ? nil : .easeIn(duration: 0.18)) {
+            drawerOpen = false
+        }
+    }
 
     /// 首屏入场的延迟（错峰）。`reduceMotion` 时调用点会跳过动画。
     private func entryDelay(_ index: Int) -> Double {
@@ -177,12 +194,56 @@ struct ConversationsView: View {
                         }
                     }
                 }
+
+                // ── 左侧抽屉「走廊」──
+                //
+                // 用 ZStack 覆盖而不是 `.sheet`：抽屉要"滑出"而不是从底部弹起，
+                // 而且打开时背景仍然可见（Aru 就是这样）。
+                if drawerOpen {
+                    Color.black.opacity(0.22)
+                        .ignoresSafeArea()
+                        .transition(.opacity)
+                        .onTapGesture { closeDrawer() }
+                        .accessibilityLabel("关闭走廊")
+                        .accessibilityAddTraits(.isButton)
+
+                    CorridorDrawer(
+                        rows: ordered,
+                        onOpenConversation: { id in drawerChatTarget = id },
+                        onNewConversation: { onSwitchToContacts() },
+                        onOpenSettings: { onSwitchToMe() },
+                        onClose: { closeDrawer() }
+                    )
+                    .frame(width: UIScreen.main.bounds.width * 0.78)
+                    .transition(.move(edge: .leading))
+                    .zIndex(1)
+                }
+            }
+            .navigationDestination(item: $drawerChatTarget) { id in
+                ChatView(companionId: id)
             }
             // 大标题交回系统（`.largeTitle` = 34pt 粗体，与设计要的量级一致），
             // 计数放工具栏尾部 —— 都不参与内容行宽计算。
             .navigationTitle("对话")
             .navigationBarTitleDisplayMode(.large)
+            // 抽屉打开时藏掉导航栏。
+            // 不藏的话汉堡与搜索胶囊会**浮在抽屉上面**（工具栏属于导航栈的
+            // chrome，永远画在内容之上，zIndex 管不到它）。
+            .toolbar(drawerOpen ? .hidden : .visible, for: .navigationBar)
+            // 底栏同理：它也属于 TabView 的 chrome，会浮在抽屉上。
+            .toolbar(drawerOpen ? .hidden : .visible, for: .tabBar)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    // 抽屉（第 272 轮）：Aru 的「走廊」在会话列表左上角。
+                    Button {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
+                            drawerOpen = true
+                        }
+                    } label: {
+                        Image(systemName: "line.3.horizontal")
+                    }
+                    .accessibilityLabel("打开走廊")
+                }
                 ToolbarItem(placement: .topBarLeading) {
                     // 全局搜索（第 262 轮）：会话列表的搜索只匹配角色名与最后一条，
                     // 聊天内搜索只在当前会话 —— 想找"上周说过的那句话"两边都做不到。

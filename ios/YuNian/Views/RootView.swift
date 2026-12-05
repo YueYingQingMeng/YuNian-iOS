@@ -86,7 +86,12 @@ struct RootView: View {
     /// **C6**：可见 Tab ≤ 5 —— 现在 3 个。
     private var mainTabs: some View {
         TabView(selection: $selection) {
-            ConversationsView()
+            ConversationsView(
+                // 抽屉「走廊」里的两个跨 tab 动作（第 272 轮）。
+                // tab 有几项是 RootView 的知识，视图不该自己知道。
+                onSwitchToContacts: { selection = .contacts },
+                onSwitchToMe: { selection = .me }
+            )
                 .tabItem { Label("予念", systemImage: "bubble.left.and.bubble.right") }
                 .tag(Tab.conversations)
 
