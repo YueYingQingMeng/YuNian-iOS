@@ -78,6 +78,12 @@ struct BackupView: View {
         let c = YNTheme.palette(scheme)
 
         List {
+            // 第 271 轮：Aru 的页面骨架（副标题 + 大标题）
+            YNPageHeader(kicker: "数据", title: "数据与备份")
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+
             exportSection
             importSection
             restoreSection
@@ -88,7 +94,7 @@ struct BackupView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(YNCanvas())
-        .navigationTitle("数据与备份")
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         // 导出到「文件」
         .fileExporter(

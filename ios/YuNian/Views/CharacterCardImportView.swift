@@ -51,6 +51,12 @@ struct CharacterCardImportView: View {
     var body: some View {
         let c = YNTheme.palette(scheme)
         return List {
+            // 第 271 轮：Aru 的页面骨架（副标题 + 大标题）
+            YNPageHeader(kicker: "迁移", title: "导入角色卡")
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+
             inputSection(c)
             if let preview {
                 previewSection(preview, colors: c)
@@ -63,7 +69,7 @@ struct CharacterCardImportView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(YNCanvas())
-        .navigationTitle("导入角色卡")
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .tint(c.accent)
         .toolbar {

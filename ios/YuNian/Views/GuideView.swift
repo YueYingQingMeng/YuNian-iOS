@@ -27,6 +27,12 @@ struct GuideView: View {
     var body: some View {
         let c = YNTheme.palette(scheme)
         return List {
+            // 第 271 轮：Aru 的页面骨架（副标题 + 大标题）
+            YNPageHeader(kicker: "帮助", title: "使用指南")
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+
             selfCheckSection(c)
             quickStartSection(c)
             companionSection(c)
@@ -42,7 +48,7 @@ struct GuideView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(YNCanvas())
-        .navigationTitle("使用指南")
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .tint(c.accent)
         .task { if selfChecks.isEmpty { selfChecks = computeChecks() } }

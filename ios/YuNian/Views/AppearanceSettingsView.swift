@@ -109,6 +109,12 @@ struct AppearanceSettingsView: View {
         let c = YNTheme.palette(scheme)
         NavigationStack {
             Form {
+            // 第 271 轮：Aru 的页面骨架（副标题 + 大标题）
+            YNPageHeader(kicker: "对话风格", title: "外观与字号")
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+
                 effectNoteSection(c)
                 themeSection(c)
                 fontScaleSection(c)
@@ -120,7 +126,7 @@ struct AppearanceSettingsView: View {
             }
             .scrollContentBackground(.hidden)
             .background(YNCanvas())
-            .navigationTitle("外观与字号")
+            .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .tint(c.accent)
             .onAppear(perform: load)

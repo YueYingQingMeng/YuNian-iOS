@@ -63,6 +63,12 @@ struct SystemConnectionsView: View {
         let c = YNTheme.palette(scheme)
 
         List {
+            // 第 271 轮：Aru 的页面骨架（副标题 + 大标题）
+            YNPageHeader(kicker: "系统", title: "系统连接")
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+
             Section {
                 ForEach(capabilities) { item in
                     // 「未申请」的项目给一个**申请**入口（第 204 轮）。
@@ -119,7 +125,7 @@ struct SystemConnectionsView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(YNCanvas())
-        .navigationTitle("系统连接")
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         // 每次进入刷新：用户可能刚从系统设置里改完回来。
         .onAppear {

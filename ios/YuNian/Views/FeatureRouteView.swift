@@ -25,6 +25,12 @@ struct FeatureRouteView: View {
     var body: some View {
         let c = YNTheme.palette(scheme)
         List {
+            // 第 271 轮：Aru 的页面骨架（副标题 + 大标题）
+            YNPageHeader(kicker: "AI 能力", title: "用途线路")
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+
             Section {
                 ForEach(FeaturePurpose.allCases) { purpose in
                     NavigationLink {
@@ -58,7 +64,7 @@ struct FeatureRouteView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(YNCanvas())
-        .navigationTitle("用途线路")
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { reload() }
     }

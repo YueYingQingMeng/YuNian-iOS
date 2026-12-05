@@ -21,6 +21,12 @@ struct PromptCacheView: View {
     var body: some View {
         let c = YNTheme.palette(scheme)
         return List {
+            // 第 271 轮：Aru 的页面骨架（副标题 + 大标题）
+            YNPageHeader(kicker: "AI 能力", title: "提示词缓存")
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+
             Section {
                 ForEach(PromptCachePolicy.allCases) { option in
                     Button {
@@ -78,7 +84,7 @@ struct PromptCacheView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(YNCanvas())
-        .navigationTitle("提示词缓存")
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .tint(c.accent)
         .onAppear(perform: load)

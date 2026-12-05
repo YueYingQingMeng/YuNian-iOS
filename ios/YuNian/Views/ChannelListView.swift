@@ -26,6 +26,12 @@ struct ChannelListView: View {
         let c = YNTheme.palette(scheme)
 
         List {
+            // 第 271 轮：Aru 的页面骨架（副标题 + 大标题）
+            YNPageHeader(kicker: "AI 能力", title: "模型渠道")
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+
             Section {
                 if configs.isEmpty {
                     Text("还没有配置任何渠道")
@@ -69,7 +75,7 @@ struct ChannelListView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(YNCanvas())
-        .navigationTitle("模型渠道")
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { reload() }
     }

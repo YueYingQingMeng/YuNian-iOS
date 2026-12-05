@@ -30,6 +30,12 @@ struct WorldbookLibraryView: View {
         let c = YNTheme.palette(scheme)
         let enabledCount = books.filter(\.enabled).count
         return List {
+            // 第 271 轮：Aru 的页面骨架（副标题 + 大标题）
+            YNPageHeader(kicker: "能力", title: "世界书")
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+
             if books.isEmpty {
                 emptySection(c)
             } else {
@@ -67,7 +73,7 @@ struct WorldbookLibraryView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(YNCanvas())
-        .navigationTitle("世界书")
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .tint(c.accent)
         .toolbar {

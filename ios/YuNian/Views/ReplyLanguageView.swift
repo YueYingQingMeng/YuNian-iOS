@@ -21,6 +21,12 @@ struct ReplyLanguageView: View {
     var body: some View {
         let c = YNTheme.palette(scheme)
         return List {
+            // 第 271 轮：Aru 的页面骨架（副标题 + 大标题）
+            YNPageHeader(kicker: "对话风格", title: "回复语言")
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+
             Section {
                 ForEach(ReplyLanguage.allCases) { option in
                     Button {
@@ -72,7 +78,7 @@ struct ReplyLanguageView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(YNCanvas())
-        .navigationTitle("回复语言")
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .tint(c.accent)
         .onAppear(perform: load)

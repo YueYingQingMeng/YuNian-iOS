@@ -87,6 +87,12 @@ struct ImageGenSettingsView: View {
         let c = YNTheme.palette(scheme)
         NavigationStack {
             Form {
+            // 第 271 轮：Aru 的页面骨架（副标题 + 大标题）
+            YNPageHeader(kicker: "能力", title: "生图设置")
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+
                 channelSection(c)
                 modelSection(c)
                 sizeSection(c)
@@ -95,7 +101,7 @@ struct ImageGenSettingsView: View {
             }
             .scrollContentBackground(.hidden)
             .background(c.background)
-            .navigationTitle("生图设置")
+            .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
