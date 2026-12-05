@@ -10,7 +10,7 @@
 **予念 iOS** —— SwiftUI 伴侣聊天 App，`/Users/coldbreeze/Desktop/YuNian-iOS`，main 分支。
 
 ```
-最新提交  abcbd11
+最新提交  2089610
 iOS 测试  767 项全过
 Rust 测试 216 项全过
 本地关卡  35 项全过
@@ -67,72 +67,35 @@ xcodebuild test -project YuNian.xcodeproj -scheme YuNian \
 | 7 | 气泡外观页 | `3420e3b` | Aru 主题页的骨架（材质/圆角/鼓胀/宽度/浮起感） |
 | 8 | 页头骨架（16 页） | `d3c5771` `3529f57` | 「副标题 + 大标题」铺到全部二级页 |
 | 9 | 左侧抽屉「走廊」 | `abcbd11` | 汉堡菜单，跨 tab 快捷动作 |
+| 10 | 会话列表顶栏 | `2089610` | 汉堡单独在左，`+` 与搜索合并成胶囊 |
 
 ---
 
-## 四、**正在做的**：会话列表顶栏对齐 Aru
+## 四、用户点名的三项 UI 改造：全部完成
 
-**这是唯一一件做了一半的事。**
+用户指定的顺序是 **3 → 1 → 2**（先铺页头，再做抽屉，最后改顶栏）。
+三项都已完成并推送：
 
-### 现状（截图 `/tmp/t0.png`）
+| 顺序 | 项 | 提交 |
+|---|---|---|
+| 3 | 页头骨架铺满 16 个二级页 | `d3c5771` `3529f57` |
+| 1 | 左侧抽屉「走廊」 | `abcbd11` |
+| 2 | 会话列表顶栏对齐 Aru | `2089610` |
+
+顶栏现在的形态（已实测）：
 
 ```
-[☰][🔍]                    1 个
-对话
+[ ☰ ]                    [ ✏️ | 🔍 ]
+对话                              1 ●
   小鱼                下午 4:12
-  这次几点...          2 条
+  这次几点见面？...       2 条
 ```
 
-### Aru 的做法
+- 汉堡单独在左（导航与查找语义不同，位置分开）
+- `+` 与搜索在右上相邻 —— iOS 26+ 自动合并成胶囊，正是 Aru 的形态
+- 计数只留数字 + 未读点（换「1 个」会把胶囊撑宽）；读屏仍读完整文案
 
-```
-[☰]                    [ + | 🔍 ]
-对话                       1 段
-```
-
-- **汉堡单独在左**（现在它和搜索挤在一起）
-- **`+` 新建与搜索合并成右侧一个胶囊**（Aru 就是这么做的）
-- 计数从顶栏右侧挪到大标题右侧
-
-### 文件与位置
-
-`ios/YuNian/Views/MainPages.swift`，`ConversationsView` 的 `.toolbar`（约 190-215 行）：
-
-```swift
-.toolbar {
-    ToolbarItem(placement: .topBarLeading) {   // 汉堡
-        Button { ... drawerOpen = true } label: { Image(systemName: "line.3.horizontal") }
-    }
-    ToolbarItem(placement: .topBarLeading) {   // 搜索 ← 要挪走
-        NavigationLink { GlobalSearchView() } label: { Image(systemName: "magnifyingglass") }
-    }
-    ToolbarItem(placement: .topBarTrailing) {   // 计数 ← 要挪走
-        Text("\(rows.count) 个")
-    }
-}
-```
-
-### 怎么改
-
-1. **汉堡**：留在 `.topBarLeading`，去掉旁边的搜索 → 它自然单独在左
-2. **`+` 与搜索**：放 `.topBarTrailing`，两个 `ToolbarItem` 相邻会被系统合并成胶囊
-   - `+` 的动作：`onSwitchToContacts()`（去通讯录选人，与抽屉里「新建对话」同一个）
-   - 搜索：`NavigationLink { GlobalSearchView() }` 原样搬过去
-3. **计数**：从 toolbar 拿掉。放到大标题右侧需要自绘页头，
-   ⚠️ **这里有个坑**（`HANDOFF.md` 第 7 节有完整记录）：
-   第 222 轮自绘过 `YNPageHeader` 放进 `List` 页头，真机上标题被切掉第一个字。
-   所以**要么保持 `.navigationTitle("对话")` 不动、计数直接不要**，
-   要么用 `YNPageHeader(kicker: "\(rows.count) 个", title: "对话")` 替换
-   `.navigationTitle` + `navigationBarTitleDisplayMode(.large)`。
-
-### 验收
-
-- 顶栏变成「汉堡（左）· `+` 与搜索胶囊（右）」
-- 点 `+` 跳到通讯录
-- 点搜索能进全局搜索
-- 767 项测试仍全过，35 关卡仍全过
-
----
+**这里没有半成品了。** 下一步从第五节里挑，或问用户要什么。
 
 ## 五、之后的路线（用户已确认的顺序）
 
@@ -140,7 +103,7 @@ xcodebuild test -project YuNian.xcodeproj -scheme YuNian \
 |---|---|---|
 | 3 | 页头骨架铺满 | ✅ 完成 |
 | 1 | 左侧抽屉「走廊」 | ✅ 完成 |
-| 2 | 会话列表顶栏 | 🔄 **在做，见上** |
+| 2 | 会话列表顶栏 | ✅ 完成 |
 
 做完这三项，Aru 的 UI/UX 借鉴就告一段落。还剩下的（用户没明确要，别自作主张开始）：
 
@@ -233,9 +196,17 @@ idb ui swipe 200 700 200 250 --duration 0.4 --udid $UDID
 ## 十、第一件事做什么
 
 1. 跑那三条验证命令，确认基线是绿的
-2. 读 `ios/YuNian/Views/MainPages.swift` 的 `.toolbar`（约 190 行）
-3. 按第四节改顶栏
-4. 跑测试与关卡，提交
+2. 读 `HANDOFF.md` 与 Aru 的截图（`screenshots/device/`），看还有哪些层级可以对齐
+3. **问用户想做什么** —— 用户点名的三项已全部交付，后面没有既定任务了
+
+候选（都还没做，按我判断的价值排）：
+
+| 项 | 说明 |
+|---|---|
+| 通讯录页顶栏与行层级 | 会话列表改了，通讯录还是旧样式，两页不一致 |
+| 「我」页的分组层级 | 现在是一个长 List，Aru 是「副标题 + 分组」 |
+| 聊天页顶栏 | Aru 是内联标题 + 副标题（`名字 / 最近在线`） |
+| 主题可调层的配色部分 | ⚠️ 第 260 轮的结论是**不做**，除非用户明确改主意 |
 
 **有疑问就问用户，不要自己扩大范围。**
 上一轮我一开始只在补零碎，被用户提醒了两次「我不是让你借鉴 Aru 的 UI/UX 吗」——
