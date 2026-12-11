@@ -51,6 +51,34 @@ enum GroupChatOrchestrator {
             .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
     }
 
+    /// 从**库里**读一个群的成员名册并编成 name map。读不到返回 `nil`。
+    ///
+    /// # 为什么这里要自己去查库，而不是等调用方传进来
+    ///
+    /// 名册是**会话的当前事实**，不是调用参数。传参数的话，任何一处
+    /// 没跟上"刚才有人被移出群"的调用方都会把过期名单交给模型 ——
+    /// 这种错不报错、不崩，只在多轮里让角色按不存在的人说话，
+    /// 最难查的就是它。库是唯一真源，每个回合现读一次最省心。
+    /// 代价是每个成员一轮多几行 SQLite 读，相对一次模型调用可忽略。
+    ///
+    /// # 为什么不足两人返回 `nil` 而不是 `"{}"`
+    ///
+    /// Rust 侧 `env_static_context` 只在条目数 **> 1** 时才渲染「群聊成员」
+    /// （`prompt_orchestrator.rs`），所以两种写法渲染结果一样。
+    /// 但语义不同：`nil` = "没有这份信息"，`"{}"` = "群里一个人也没有"。
+    /// 真出问题时，前者在日志里一眼看得出"没接上"，后者会伪装成空名单。
+    static func nameMapJSON(groupId: Int64, database: YuNianDatabase) -> String? {
+        let conversations = ConversationRepository(database: database)
+        guard let ids = try? conversations.groupMemberIds(groupId: groupId),
+              ids.count >= GroupMembership.minimum else { return nil }
+        let companions = (try? CompanionRepository(database: database).fetchAll()) ?? []
+        // 角色被删掉后 `companionIds` 里会留残 id —— 名册可能比 id 列表短。
+        // 短到不足两人就别下发：那说明这个"群"已经没有对象可听了。
+        let members = GroupMembership.members(from: ids, companions: companions)
+        guard members.count >= GroupMembership.minimum else { return nil }
+        return nameMapJSON(members)
+    }
+
     /// 发言顺序。
     ///
     /// ## 为什么按"活跃度"而不是固定顺序
@@ -65,7 +93,4 @@ enum GroupChatOrchestrator {
         let offset = turnIndex % members.count
         return Array(members[offset...] + members[..<offset])
     }
-
-    /// 群里该用哪种分段。群聊逐句说更像真人对话（`simple` 会把几句话并成一段）。
-    static let segmentMode = "group"
 }

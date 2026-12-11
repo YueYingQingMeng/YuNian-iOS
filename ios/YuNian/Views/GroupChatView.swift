@@ -332,7 +332,11 @@ struct GroupChatView: View {
             reload()
 
             // 2) 依次让每个成员回应
-            let nameMap = GroupChatOrchestrator.nameMapJSON(members)
+            //
+            // 这里**不再**手算 `nameMapJSON` 往下传：名册改由
+            // `ChatSession` 在装配请求时自己按 `conversationType == .group`
+            // 查库现编（见 `groupNameMapJson`）。在这儿算一份传下去的话，
+            // 加人/移人之后它就成了旧名单，而页面不会报错、只会越聊越偏。
             let order = GroupChatOrchestrator.speakingOrder(members, turnIndex: turnIndex)
 
             for member in order {

@@ -1,9 +1,9 @@
 import GRDB
 import XCTest
 
-/// 群聊（第 276 轮）。
+/// 群聊（第 276 轮；第 278 轮补名册下发）。
 ///
-/// ## 这套测试要守住的四件事
+/// ## 这套测试要守住的五件事
 ///
 /// 1. **`senderId` 是唯一能区分发言人的东西** —— 群里所有助手气泡的
 ///    `isFromUser` 都是 false，没有 senderId 就分不出是谁。
@@ -12,6 +12,8 @@ import XCTest
 /// 3. **成员 id 的 JSON 编解码要成对** —— 格式与 Android 的 TypeConverter 一致，
 ///    写错不报错，只是群成员会变空。
 /// 4. **发言顺序要轮转** —— 永远同一个人开头，两次就腻。
+/// 5. **名册要真的从库里读出来并下发**（第 278 轮加的）——
+///    它曾经写死成 `nil`，群里角色互相看不见，812 个绿测试没一个发现。
 @testable import YuNian
 final class GroupChatTests: XCTestCase {
 
@@ -180,6 +182,96 @@ final class GroupChatTests: XCTestCase {
 
     func testNameMapEmpty() {
         XCTAssertEqual(GroupChatOrchestrator.nameMapJSON([]), "{}")
+    }
+
+    // MARK: - 名册从库里来（第 278 轮）
+
+    /// 这一节守的是一件事：**名册真的会从库里读出来并下发**。
+    ///
+    /// 之前 `ChatSession` 把 `companionNameMapJson` 写死成 `nil`，
+    /// 群里每个角色都看不见彼此 —— 而当时 812 个测试全绿，
+    /// 因为没有任何一条断言碰过"这一轮到底下发了什么"。
+    func testNameMapFromDatabaseHasEveryMember() throws {
+        let (database, dir) = try makeDatabase()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let companions = CompanionRepository(database: database)
+        let a = try companions.create(name: "小鱼", personality: "")
+        let b = try companions.create(name: "阿岚", personality: "")
+        let groupId = try ConversationRepository(database: database)
+            .createGroup(name: "茶话会", companionIds: [a, b])
+
+        let json = try XCTUnwrap(
+            GroupChatOrchestrator.nameMapJSON(groupId: groupId, database: database))
+        let parsed = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: String])
+
+        XCTAssertEqual(parsed[String(a)], "小鱼")
+        XCTAssertEqual(parsed[String(b)], "阿岚")
+        XCTAssertEqual(parsed.count, 2, "两个成员都要在，少一个角色就会对着空气说话")
+    }
+
+    /// 只有一个人时**不下发**。
+    ///
+    /// Rust 侧按「条目 > 1」才渲染「群聊成员」，所以这里给 `nil` 与给 `"{}"`
+    /// 渲染结果一样；但一个人不是群聊，prompt 里多一行成员表只会让它演独角戏。
+    func testNameMapNilForSingleMemberGroup() throws {
+        let (database, dir) = try makeDatabase()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let only = try CompanionRepository(database: database)
+            .create(name: "独苗", personality: "")
+        let groupId = try ConversationRepository(database: database)
+            .createGroup(name: "一个人的群", companionIds: [only])
+
+        XCTAssertNil(GroupChatOrchestrator.nameMapJSON(groupId: groupId, database: database),
+                     "不足两人就不是群聊")
+    }
+
+    func testNameMapNilWhenGroupMissing() throws {
+        let (database, dir) = try makeDatabase()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        XCTAssertNil(GroupChatOrchestrator.nameMapJSON(groupId: 999, database: database),
+                     "群不存在时不能编出一个空名单下发给模型")
+    }
+
+    /// 角色被删掉后 `companionIds` 里会留残 id —— 名册按**实际还在的人**算。
+    ///
+    /// 三个人的群删掉一个，剩下两人仍要下发，且坏 id 不能占位
+    /// （否则模型会以为群里有个叫「成员」的人）。
+    func testNameMapDropsDeletedCompanion() throws {
+        let (database, dir) = try makeDatabase()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let companions = CompanionRepository(database: database)
+        let a = try companions.create(name: "小鱼", personality: "")
+        let gone = try companions.create(name: "已离开", personality: "")
+        let c = try companions.create(name: "阿岚", personality: "")
+        let groupId = try ConversationRepository(database: database)
+            .createGroup(name: "三人行", companionIds: [a, gone, c])
+
+        try companions.delete(id: gone)
+
+        let json = try XCTUnwrap(
+            GroupChatOrchestrator.nameMapJSON(groupId: groupId, database: database))
+        let parsed = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: String])
+        XCTAssertEqual(parsed.count, 2)
+        XCTAssertNil(parsed[String(gone)], "被删掉的角色不能留在名册里")
+        XCTAssertEqual(parsed[String(a)], "小鱼")
+        XCTAssertEqual(parsed[String(c)], "阿岚")
+    }
+
+    /// 两人群里删掉一个 → 只剩一人 → 回到 `nil`。
+    func testNameMapNilAfterMembersDropBelowMinimum() throws {
+        let (database, dir) = try makeDatabase()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let companions = CompanionRepository(database: database)
+        let a = try companions.create(name: "小鱼", personality: "")
+        let b = try companions.create(name: "阿岚", personality: "")
+        let groupId = try ConversationRepository(database: database)
+            .createGroup(name: "两人行", companionIds: [a, b])
+
+        try companions.delete(id: b)
+
+        XCTAssertNil(GroupChatOrchestrator.nameMapJSON(groupId: groupId, database: database))
     }
 
     /// 发言顺序轮转：每轮换一个人开头，但**顺序本身可预测**（不是随机）。

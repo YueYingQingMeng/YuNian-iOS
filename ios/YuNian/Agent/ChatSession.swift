@@ -568,7 +568,13 @@ final class ChatSession: ObservableObject {
                 )
             } : nil,
             systemPrompt: nil,
-            companionNameMapJson: nil
+            // ⚠️ 第 278 轮：这里从移植以来一直是写死的 `nil` ——
+            // 于是 `GroupChatOrchestrator` 注释里写的"每个角色都能看见群里的人是谁"
+            // **从来没成立过**：引擎侧 `env_static_context` 拿到的 name map 永远是空的，
+            // 「群聊成员：ID 1 = 小鱼…」这一行从没进过 prompt。
+            // 群聊页算出来的 `nameMapJSON` 也没人接（算了就扔）。
+            // 现在按会话类型填：群聊查库现编，单聊给 nil。
+            companionNameMapJson: groupNameMapJson(environment: environment)
         )
 
         // 记住这一回合的请求：确认门批准/拒绝后要**重跑同一个请求**
@@ -576,6 +582,23 @@ final class ChatSession: ObservableObject {
         lastTurnRequest = request
         lastTurnText = trimmed
         await performTurn(request: request, text: trimmed, environment: environment)
+    }
+
+    /// 这一轮要下发的「群聊成员」名册。单聊返回 `nil`。
+    ///
+    /// 名册由库现读（见 `GroupChatOrchestrator.nameMapJSON(groupId:database:)`），
+    /// 不在调用方手里传来传去 —— 名册是会话的当前事实，任何一处留着旧名单
+    /// 都会让角色对着已经退群的人说话，而且不报错。
+    ///
+    /// 单聊返回 `nil` 而不是空 map：引擎只在条目 > 1 时渲染这一段，
+    /// 但 `nil` 在日志里表示"这不是群聊"，比一个空 `{}` 好读。
+    private func groupNameMapJson(environment: AppEnvironment) -> String? {
+        // `companionId` 在群聊里就是群 id（消息落在哪个会话）；单聊为 nil 或角色 id，
+        // 两种都不该查群——所以只认 `conversationType == .group`。
+        guard conversationType == .group,
+              let groupId = companionId,
+              let database = environment.database else { return nil }
+        return GroupChatOrchestrator.nameMapJSON(groupId: groupId, database: database)
     }
 
     /// 跑一个**已经装配好**的回合请求。
