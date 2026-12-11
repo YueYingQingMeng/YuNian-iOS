@@ -118,10 +118,54 @@ final class AgentStoresTests: XCTestCase {
                        "GROUP scope 应对应 GROUP_CHAT")
     }
 
+    // MARK: - 群聊记忆与单聊记忆的隔离（第 279 轮）
+
+    /// 群聊记忆和单聊记忆**按 `scope` + `source_id` 隔开**。
+    ///
+    /// 第 279 轮之前群聊请求的 `group_id` 写死成 `nil`，引擎按 `COMPANION`
+    /// 召回与写入 —— 群里说的私房话会被记进发言角色的单聊记忆。
+    /// 现在请求带上了群 id，这一层就必须真的按 `source_id` 过滤：
+    /// 只过滤 `scope` 的话，**所有群**的记忆会混在一起，那种"接上了"等于没接。
+    func testGroupAndCompanionMemoriesDoNotMix() throws {
+        let groupId: Int64 = 42
+        let speakerId: Int64 = 7
+        try insertMemory(deviceId: DeviceIdentity.deviceId, content: "群里说的",
+                         scope: "GROUP", sourceId: groupId, source: "GROUP_CHAT")
+        try insertMemory(deviceId: DeviceIdentity.deviceId, content: "私聊说的",
+                         scope: "COMPANION", sourceId: speakerId)
+
+        let group = try objectList(stores.listMemories(
+            scopeJson: #"{"scope":"GROUP","source_id":42}"#))
+        XCTAssertEqual(group.compactMap { $0["content"] as? String }, ["群里说的"],
+                       "群的召回范围里不能出现这个角色的私聊记忆")
+
+        let chat = try objectList(stores.listMemories(
+            scopeJson: #"{"scope":"COMPANION","source_id":7}"#))
+        XCTAssertEqual(chat.compactMap { $0["content"] as? String }, ["私聊说的"],
+                       "单聊的召回范围里不能出现群里的记忆")
+
+        let otherGroup = try objectList(stores.listMemories(
+            scopeJson: #"{"scope":"GROUP","source_id":43}"#))
+        XCTAssertTrue(otherGroup.isEmpty, "别的群不能看到这个群的记忆")
+    }
+
+    /// `source_id` 缺失时按 0 取（与 Android 一致），**不是"不过滤"** ——
+    /// 不过滤的话一次召回会把所有群的记忆都捞进来。
+    func testGroupScopeWithoutSourceIdDoesNotLeak() throws {
+        try insertMemory(deviceId: DeviceIdentity.deviceId, content: "42 群的记忆",
+                         scope: "GROUP", sourceId: 42, source: "GROUP_CHAT")
+
+        let leaked = try objectList(stores.listMemories(scopeJson: #"{"scope":"GROUP"}"#))
+        XCTAssertTrue(leaked.isEmpty, "没给 source_id 时不能把别的群的记忆当自己的")
+    }
+
     // MARK: - 辅助
 
+    /// 插一条记忆行。`scope` / `sourceId` / `source` 可指定 ——
+    /// 第 279 轮起要验"群聊记忆与单聊记忆互不串"，那三者是分隔依据。
     private func insertMemory(
-        deviceId: String, content: String, isDeleted: Bool = false, expiresAt: Int64? = nil
+        deviceId: String, content: String, isDeleted: Bool = false, expiresAt: Int64? = nil,
+        scope: String = "COMPANION", sourceId: Int64 = 0, source: String = "CHAT"
     ) throws {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         try database.pool.write { db in
@@ -130,9 +174,11 @@ final class AgentStoresTests: XCTestCase {
                   (memoryType, scope, source, content, summary, confidence, importance,
                    sourceId, createdAt, updatedAt, lastAccessedAt, observedAt, expiresAt,
                    temporalAnchor, accessCount, tags, isDeleted, version, deviceId)
-                VALUES ('SEMANTIC','COMPANION','CHAT',?,'',1.0,0.5,0,?,?,?,?,?,'',1,'',?,1,?)
+                VALUES ('SEMANTIC',?,?,?,'',1.0,0.5,?,?,?,?,?,?,'',1,'',?,1,?)
                 """, arguments: [
-                    content, now, now, now, now, expiresAt, isDeleted ? 1 : 0, deviceId,
+                    scope, source, content, sourceId,
+                    now, now, now, now, expiresAt,
+                    isDeleted ? 1 : 0, deviceId,
                 ])
         }
     }

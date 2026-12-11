@@ -79,6 +79,36 @@ enum GroupChatOrchestrator {
         return nameMapJSON(members)
     }
 
+    /// 这一轮请求该挂的 `group_id`。单聊返回 `nil`。
+    ///
+    /// # 为什么它不能是 `nil`
+    ///
+    /// `AgentTurnRequest.group_id` 在引擎里决定**记忆归属**：
+    /// `memory_selector` 按 `group_id.is_some()` 判 `GROUP` 还是 `COMPANION`，
+    /// `prompt_orchestrator` 据此把召回范围写成
+    /// `{"scope":"GROUP","source_id":<gid>}`。
+    ///
+    /// 第 278 轮之前这里是写死的 `nil`，于是群聊的每一轮都在用
+    /// **发言成员自己的 COMPANION 作用域**：
+    /// - 群里聊的事被写进「小鱼」的单聊记忆 → 单聊里它突然提起群里的私房话；
+    /// - 群聊反过来召不回群里的记忆 → 群里每个人像刚认识。
+    ///
+    /// 两种错都不会崩、不会报错，只表现为"它记性有点怪"。
+    ///
+    /// # 为什么抽成一个函数
+    ///
+    /// 规则只有一条但很要紧：**单聊绝不能带群 id**。写在内联三元里
+    /// （`conversationType == .group ? companionId : nil`）看着无害，
+    /// 可一旦有人为了修别的问题把手改成 `companionId`，单聊的记忆就会
+    /// 全部挂到某个 id 当群 id 用 —— 而且照样不报错。抽出来才测得住。
+    static func requestGroupId(conversationType: MessageRepository.ConversationType,
+                               companionId: Int64?) -> Int64? {
+        // 群聊里 `companionId` 就是群 id（消息落在哪个会话），单聊里是角色 id，
+        // 两者不能混 —— 混了等于把角色 id 当群 id 用。
+        guard conversationType == .group else { return nil }
+        return companionId
+    }
+
     /// 发言顺序。
     ///
     /// ## 为什么按"活跃度"而不是固定顺序

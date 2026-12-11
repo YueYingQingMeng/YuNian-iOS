@@ -512,7 +512,13 @@ final class ChatSession: ObservableObject {
                                        droppedHistory: history.dropped)
 
         let request = AgentTurnRequest(
-            groupId: nil,
+            // ⚠️ 第 278 轮：这里从移植以来一直是写死的 `nil` ——
+            // 于是群聊的每一轮都用**发言成员自己的 COMPANION 记忆作用域**：
+            // 群里说的话被记进那个角色的单聊记忆，群聊又召不回群里的记忆。
+            // 引擎侧 `memory_selector` 全靠这个字段判 GROUP / COMPANION，
+            // 规则与测法见 `GroupChatOrchestrator.requestGroupId`。
+            groupId: GroupChatOrchestrator.requestGroupId(conversationType: conversationType,
+                                                          companionId: companionId),
             historyJson: AgentRequestBuilder.encodeHistory(history.history),
             // ⚠️ **已知功能性缺口：iOS 侧没有任何 session/global 工具。**
             //

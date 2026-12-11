@@ -1,9 +1,9 @@
 import GRDB
 import XCTest
 
-/// 群聊（第 276 轮；第 278 轮补名册下发）。
+/// 群聊（第 276 轮；第 278 轮补名册下发；第 279 轮补记忆作用域）。
 ///
-/// ## 这套测试要守住的五件事
+/// ## 这套测试要守住的六件事
 ///
 /// 1. **`senderId` 是唯一能区分发言人的东西** —— 群里所有助手气泡的
 ///    `isFromUser` 都是 false，没有 senderId 就分不出是谁。
@@ -14,6 +14,9 @@ import XCTest
 /// 4. **发言顺序要轮转** —— 永远同一个人开头，两次就腻。
 /// 5. **名册要真的从库里读出来并下发**（第 278 轮加的）——
 ///    它曾经写死成 `nil`，群里角色互相看不见，812 个绿测试没一个发现。
+/// 6. **群聊请求要带 `group_id`，单聊绝不能带**（第 279 轮加的）——
+///    它决定记忆归 `GROUP` 还是 `COMPANION`，写错不报错，
+///    只让群里的私房话混进某个角色的单聊记忆。
 @testable import YuNian
 final class GroupChatTests: XCTestCase {
 
@@ -160,6 +163,32 @@ final class GroupChatTests: XCTestCase {
         let history = try messages.history(conversationId: 9, type: .group, limit: 10)
         XCTAssertEqual(history.first?.senderId, 42,
                        "senderId 读不回来，群聊就分不出是谁说的")
+    }
+
+    // MARK: - 记忆作用域（第 279 轮）
+
+    /// 群聊必须带 `group_id` —— 引擎靠它把记忆归到 `GROUP`。
+    ///
+    /// 不带的话（第 279 轮之前就是写死 `nil`），群里说的话会写进
+    /// **发言角色自己的** `COMPANION` 记忆，群聊又召不回群里的记忆。
+    func testRequestGroupIdForGroupChat() {
+        XCTAssertEqual(
+            GroupChatOrchestrator.requestGroupId(conversationType: .group, companionId: 42),
+            42, "群聊的 group_id 就是群 id（companionId 在群聊里就是它）")
+    }
+
+    /// **单聊绝不能带群 id。**
+    ///
+    /// 带了就等于把角色 id 当群 id 用：记忆会被写进一个不存在的"群"，
+    /// 而且不报错 —— 只表现为"它记不住我说的话"。
+    func testRequestGroupIdNilForSingleChat() {
+        XCTAssertNil(GroupChatOrchestrator.requestGroupId(conversationType: .chat, companionId: 7))
+    }
+
+    /// 群聊但没绑定会话 id（异常态）→ `nil`，不要编一个 0 出来。
+    /// 编 0 会让所有这类会话共用同一个 `source_id` 的记忆。
+    func testRequestGroupIdNilWhenUnbound() {
+        XCTAssertNil(GroupChatOrchestrator.requestGroupId(conversationType: .group, companionId: nil))
     }
 
     // MARK: - 轮转顺序
