@@ -347,10 +347,14 @@ final class ChatSession: ObservableObject {
     ///   `nil` = 纯文本。**这是 iOS 侧第一个真正的视觉输入通路** ——
     ///   此前 `AgentTurnRequest.image` 一直写死 `nil`，所以聊天里的图片
     ///   只能是 AI 生成的，用户没法发图给模型看。
+    /// - Parameter proactive: 主动留言（第 277 轮）——这是 App 自己生成的触发语，
+    ///   不是用户输入，因此**跳过输入安全门**（否则"想主动说句话"这类措辞会被误拦）。
+    ///   仍照常走人设组装、落库、通知；仅此一个开关区分。
     func send(_ text: String, attachment: MessageAttachment? = nil,
               in environment: AppEnvironment,
               insertUserMessage: Bool = true,
-              appendUserMessage: Bool = true) async {
+              appendUserMessage: Bool = true,
+              proactive: Bool = false) async {
         // ⚠️ 两个标志必须在**任何早退之前**复位。
         // 早退（Agent 未就绪 / 安全门拦截）既没插库也没 append，
         // 若沿用上一次的值，重试会误判"已在库里/已显示"。
@@ -372,7 +376,9 @@ final class ChatSession: ObservableObject {
         // 输入安全检查门：对应 Android `startSendMessage` 的那一段。
         // ⚠️ 它**不是**每回合无条件执行的 —— 仅在「全局无启用配置 && 当前伴侣无可用绑定」时
         // 才检查（详见 ChatInputGuard 的注释）。按直觉改成每回合检查会造成跨端不一致。
-        if let database = environment.database {
+        // ⚠️ 主动留言（proactive）跳过：触发语是 App 自己写的角色指令，不是用户输入，
+        // 过这道门会把"想主动说句话"当成违规内容拦掉（第 277 轮）。
+        if let database = environment.database, !proactive {
             let activeEnabled = (try? environment.apiConfigs?.activeConfig()) != nil
             switch ChatInputGuard.evaluate(
                 text: trimmed, database: database,

@@ -657,6 +657,15 @@ private struct ChatViewContent: View {
                         ttsNotice(tts, colors: c)
                             .padding(.top, YNTheme.Space.xs)
                     }
+                    // 补发标注（第 277 轮）：诚实说明这条是打开 App 时补上的，
+                    // 以及原本想说的时刻 —— 不冒充"刚刚实时说的"。
+                    if let makeup = model.makeupLabels[message.id] {
+                        Label(makeup, systemImage: "clock.arrow.circlepath")
+                            .font(.caption2)
+                            .foregroundStyle(c.textTertiary)
+                            .padding(.top, YNTheme.Space.xs)
+                            .accessibilityLabel(makeup)
+                    }
                 }
 
                 if !model.displayReasoning.isEmpty {

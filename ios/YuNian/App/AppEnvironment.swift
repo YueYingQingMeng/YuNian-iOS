@@ -70,6 +70,8 @@ final class AppEnvironment: ObservableObject {
     @Published private(set) var contentFilterReady: Bool = false
     /// 上次数据库维护的结果摘要（对应 Android 的 `DataCleanupManager`）。
     @Published private(set) var maintenanceSummary: String = "—"
+    /// 本次打开补发了多少条角色留言（第 277 轮，供界面如实显示"补上了 N 条"）。
+    @Published private(set) var proactiveSummary: String?
 
     private var didBoot = false
     // ⚠️ 初始值也走 currentSettings()，与 boot()/syncRuntimeConfig() 同一来源
@@ -282,6 +284,19 @@ final class AppEnvironment: ObservableObject {
                 let db = database
                 Task.detached(priority: .utility) {
                     AutoBackupService.runIfDue(database: db, repo: repo)
+                }
+            }
+
+            // 角色主动留言（B11 / 第 277 轮）：打开 App 时补发到期的留言。
+            // 语义必须诚实：iOS 不能后台跑模型，补的那一句此刻才生成、落进会话，
+            // 并标注原本想说的时刻（见 ProactiveAutomation 的文档）。
+            // `Task {}` 继承主 actor（编排要读 @MainActor 的状态）；真正的模型生成
+            // 在 ChatSession.send 内部切到 turnQueue 后台线程，不会阻塞首屏。
+            Task { [weak self] in
+                guard let self else { return }
+                let delivered = await ProactiveCatchUpService.runIfDue(environment: self)
+                if delivered > 0 {
+                    self.proactiveSummary = "补上了 \(delivered) 条角色留言"
                 }
             }
 

@@ -412,6 +412,17 @@ struct MeView: View {
                 )
             }
 
+            // 第 277 轮：角色主动留言（打开 App 时补发，iOS 无后台常驻）。
+            NavigationLink {
+                ProactiveSettingsView()
+            } label: {
+                YNSettingsRow(
+                    icon: "message.badge.waveform",
+                    title: "角色主动留言",
+                    subtitle: "设一个时间与话题；到点没打开就下次打开时补上，并标注补发。"
+                )
+            }
+
             // 第 251 轮：生图设置。
             //
             // 为什么必须有这一页：「画一张」的入口早就有了，但**永远画不出图** ——

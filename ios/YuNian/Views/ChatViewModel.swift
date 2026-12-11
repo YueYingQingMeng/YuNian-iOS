@@ -49,6 +49,10 @@ final class ChatViewModel: ObservableObject {
     ///   · 事件里连 entry_id 都没有
     /// 三者要修的地方完全不同，所以必须在界面上分开。
     @Published private(set) var stickerFailures: [UUID: String] = [:]
+
+    /// 补发标注（按消息 id，第 277 轮）：turnId 命中 marks 的助手消息，
+    /// 显示"这是 X 想对你说的，打开时补上"。按消息变化解析一次，不在 body 里逐条查库。
+    @Published private(set) var makeupLabels: [UUID: String] = [:]
     @Published private(set) var streamingText = ""
     @Published private(set) var reasoningText = ""
     @Published private(set) var phase: Phase = .booting
@@ -907,6 +911,7 @@ final class ChatViewModel: ObservableObject {
             .sink { [weak self] in
                 self?.messages = $0
                 self?.resolveStickerImages($0)
+                self?.resolveMakeupLabels($0)
                 self?.autoReadIfNeeded($0)
             }
             .store(in: &cancellables)
@@ -1047,6 +1052,24 @@ final class ChatViewModel: ObservableObject {
     private static func entryId(fromStickerText text: String) -> Int64? {
         guard text.hasPrefix("["), text.hasSuffix("]"), text.count > 2 else { return nil }
         return Int64(text.dropFirst().dropLast())
+    }
+
+    /// 解析补发标注（第 277 轮）：按消息变化查一次 app_meta，不在 body 里逐条查。
+    /// 只标助手消息、且 turnId 命中 marks 的；标注文案由纯函数生成（诚实措辞）。
+    private func resolveMakeupLabels(_ source: [ChatSession.Message]) {
+        let marks = ProactiveAutomation.loadMarks(from: environment.apiConfigs)
+        guard !marks.isEmpty else {
+            if !makeupLabels.isEmpty { makeupLabels = [:] }
+            return
+        }
+        let now = Date()
+        var labels: [UUID: String] = [:]
+        for message in source where message.role == .assistant {
+            guard let turnId = message.turnId, let mark = marks[turnId] else { continue }
+            let scheduled = Date(timeIntervalSince1970: TimeInterval(mark.scheduledAtMs) / 1000)
+            labels[message.id] = ProactiveAutomation.makeupLabel(scheduledAt: scheduled, now: now)
+        }
+        makeupLabels = labels
     }
 
     /// 按「消息变化」解析一次，而不是每次重绘。
