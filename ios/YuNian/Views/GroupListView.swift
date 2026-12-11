@@ -39,10 +39,10 @@ struct GroupListView: View {
                     } label: {
                         Label("建一个群", systemImage: "person.3")
                     }
-                    .disabled(companions.count < 2)
+                    .disabled(companions.count < GroupMembership.minimum)
                 } footer: {
-                    Text(companions.count < 2
-                         ? "群聊至少需要 2 位角色。先去通讯录建几位。"
+                    Text(companions.count < GroupMembership.minimum
+                         ? "群聊至少需要 \(GroupMembership.minimum) 位角色。先去通讯录建几位。"
                          : "群聊里每个角色会依次回应，彼此能看见对方的发言。")
                 }
             } else {
@@ -96,7 +96,7 @@ struct GroupListView: View {
                 } label: {
                     Image(systemName: "plus")
                 }
-                .disabled(companions.count < 2)
+                .disabled(companions.count < GroupMembership.minimum)
                 .accessibilityLabel("建群")
             }
         }
@@ -237,7 +237,7 @@ struct GroupCreatorView: View {
                         .foregroundStyle(c.textSecondary)
                 }
             } footer: {
-                Text("至少选 2 位。发言顺序每轮会轮转 —— 不是固定谁先开口。")
+                Text("至少选 \(GroupMembership.minimum) 位。发言顺序每轮会轮转 —— 不是固定谁先开口。")
             }
         }
         .listStyle(.insetGrouped)
@@ -252,7 +252,7 @@ struct GroupCreatorView: View {
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button("创建") { create() }
-                    .disabled(selected.count < 2)
+                    .disabled(selected.count < GroupMembership.minimum)
             }
         }
     }
@@ -270,8 +270,8 @@ struct GroupCreatorView: View {
         // 按 companions 的顺序（不是 Set 的顺序）——
         // Set 的顺序不稳定，那会让"谁先发言"每次都不一样。
         let ids = companions.map(\.id).filter { selected.contains($0) }
-        guard ids.count >= 2 else {
-            errorText = "至少选 2 位角色"
+        guard ids.count >= GroupMembership.minimum else {
+            errorText = "至少选 \(GroupMembership.minimum) 位角色"
             return
         }
         do {

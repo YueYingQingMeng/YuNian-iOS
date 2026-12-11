@@ -28,9 +28,13 @@ import Foundation
 enum GroupChatOrchestrator {
 
     /// 一个成员（id + 名字）。名字用于 `companion_name_map_json`。
+    ///
+    /// `avatarUrl` 只给界面用（群里气泡要认出是谁），**不进 name map** ——
+    /// 引擎那边只需要名字，多塞一个字段会改变 prompt 渲染，属于改引擎行为。
     struct Member: Equatable {
         var id: Int64
         var name: String
+        var avatarUrl: String? = nil
     }
 
     /// 把成员编成引擎要的 `{"1":"小鱼","2":"阿岚"}`。
