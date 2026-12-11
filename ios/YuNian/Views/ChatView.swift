@@ -1550,12 +1550,17 @@ private struct ChatComposer: View {
 
     @FocusState private var focused: Bool
 
-    // MARK: 附件 / 语音（第 245-252 轮）
-    /// 语音输入（说话转文字）。
+    // MARK: 附件 / 语音（第 245-252 轮，第 276 轮改为语音对话）
+    /// 语音输入（点一下说话转文字，填进草稿）。
     @StateObject private var transcriber = SpeechTranscriber()
     @State private var showVoiceStrip = false
-    /// 语音消息（按住说话发给对方听）—— 与语音输入是两件事。
-    @StateObject private var recorder = VoiceRecorder()
+    /// 语音对话（按住说话 → 转文字 → 松手即发 → 朗读回复）。
+    ///
+    /// 与上面的 `transcriber` **刻意分成两个实例**：
+    /// 点按语音输入是"说一句填草稿"，可以停留在 listening 让用户反复听写；
+    /// 语音对话是"按住一段、松手立刻发"，生命周期由手势的按下/松手严格界定。
+    /// 共用一个实例会让两种交互的状态互相踩（例如松手发送时误触发输入条的 onChange）。
+    @StateObject private var talkTranscriber = SpeechTranscriber()
     @State private var voiceMode = false
 
     // ⚠️ 第 234 轮：这里原来有两个 `@State` + 两个 `.sheet`（画一张 / 上下文账本），
@@ -1677,22 +1682,18 @@ private struct ChatComposer: View {
                 )
             }
             if voiceMode {
-                // 语音消息录音（第 252 轮）：按住说、松手即发、上滑取消。
-                VoiceRecordBar(
+                // 语音对话（第 276 轮）：按住说 → 转文字 → 松手即发 → 朗读这次回复。
+                //
+                // ⚠️ 这里刻意用 `SpeechTranscriber`（本地转文字）而不是旧的
+                // `VoiceRecorder`（录音频）。引擎没有 ASR，发一段 AUDIO 附件模型根本
+                // 听不懂 —— 那条"语音消息"路径对用户是伪功能。语音对话要走的是
+                // 转文字 → run_turn → TTS 朗读，全程不碰引擎。
+                VoiceConversationBar(
                     colors: colors,
-                    recorder: recorder,
-                    onFinish: { url, _ in
+                    transcriber: talkTranscriber,
+                    onFinish: { text in
                         voiceMode = false
-                        guard let attachment = MessageAttachment.fromAudioURL(url) else {
-                            model.reportError("录音保存失败")
-                            return
-                        }
-                        // 音频已经读进内存，发送时会复制到 attachments；
-                        // 临时文件留着只会变成孤儿（第 254 轮）。
-                        try? FileManager.default.removeItem(at: url)
-                        // 松手即发：先挂附件再走与图片完全相同的发送路径。
-                        model.pendingAttachment = attachment
-                        model.sendText()
+                        model.sendVoiceConversation(text)
                     },
                     onCancel: { voiceMode = false }
                 )
@@ -1713,6 +1714,8 @@ private struct ChatComposer: View {
                 .onChange(of: transcriber.state) { _, new in
                     if new == .listening || new == .requesting { showVoiceStrip = true }
                 }
+                // 长按麦克风进入语音对话（第 276 轮）。取消的是**点按**语音输入，
+                // 因为它可能正停在 listening；对话模式用的是另一个 transcriber。
                 .simultaneousGesture(
                     LongPressGesture(minimumDuration: 0.5).onEnded { _ in
                         transcriber.cancel()

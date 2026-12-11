@@ -138,3 +138,157 @@ struct VoiceInputStrip: View {
         return max(base, scaled)
     }
 }
+
+// MARK: - 语音对话（按住说话 → 转文字 → 松手发送 → 朗读回复）
+
+/// 语音对话的按住条（第 276 轮）。
+///
+/// ## 与 `VoiceRecordBar` / `ComposerVoiceButton` 的区别（三者别混）
+/// - `ComposerVoiceButton`（点一下）：转文字**填草稿**，用户再自己点发送；
+/// - `VoiceRecordBar`（旧，按住）：录一段音频发给对方 —— 引擎没有 ASR，模型听不懂，
+///   本轮已由语音对话取代；
+/// - 本组件（按住）：转文字后**立即发送**，并让这一轮回复朗读一次。
+///   是「按住说话 → 整段回复 → 朗读」这条链的入口，全程不碰引擎。
+///
+/// ## 为什么按钮必须常驻视图树（第 254 轮真锤的坑，照抄过来）
+/// 一按下就用 `if/else` 把按钮换成录音指示器，正在跟踪的 `DragGesture` 会随按钮
+/// 一起被移除，松手时 `onEnded` 永远不执行 —— 表现为「松手还在听」。
+/// 所以这里用透明度藏按钮、叠一层指示器，视图身份保持稳定。
+struct VoiceConversationBar: View {
+    let colors: YNTheme.Palette
+    @ObservedObject var transcriber: SpeechTranscriber
+    /// 松手且识别出文字后回调（由调用方发送 + 触发朗读）。
+    let onFinish: (String) -> Void
+    let onCancel: () -> Void
+
+    @State private var isPressing = false
+    @State private var dragOffset: CGFloat = 0
+    /// 上滑超过这个距离就取消（与 VoiceRecordBar 一致的肌肉记忆）。
+    private let cancelThreshold: CGFloat = 70
+
+    var body: some View {
+        ZStack {
+            holdToTalkButton
+                .opacity(isListening ? 0 : 1)
+            if isListening {
+                listeningIndicator
+            }
+        }
+        .frame(height: 40)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var isListening: Bool {
+        switch transcriber.state {
+        case .requesting, .listening, .finishing: return true
+        case .idle, .unavailable: return false
+        }
+    }
+
+    // MARK: 按住说话
+    private var holdToTalkButton: some View {
+        Text("按住说话，松手发送")
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(colors.textSecondary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 40)
+            .background(
+                colors.surface,
+                in: RoundedRectangle(cornerRadius: YNTheme.Radius.composer, style: .continuous)
+            )
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        if !isPressing {
+                            isPressing = true
+                            Task { await transcriber.start() }
+                        }
+                        dragOffset = value.translation.height
+                    }
+                    .onEnded { _ in
+                        isPressing = false
+                        let cancelled = dragOffset < -cancelThreshold
+                        dragOffset = 0
+                        if cancelled {
+                            transcriber.cancel()
+                            onCancel()
+                            return
+                        }
+                        // stop() 可能遇到"权限回调还没到"的竞态（state 还在 requesting）：
+                        // SpeechTranscriber 内部会记住待停止，回调落地后立刻收尾。
+                        let text = transcriber.stop()
+                        if text.isEmpty {
+                            onCancel()
+                        } else {
+                            onFinish(text)
+                        }
+                    }
+            )
+            .accessibilityLabel("按住说话，松手发送")
+    }
+
+    // MARK: 听的过程中（波形 + 实时文字，让识别错误立刻可见）
+    private var listeningIndicator: some View {
+        HStack(spacing: YNTheme.Space.sm) {
+            HStack(spacing: 2) {
+                ForEach(0..<5, id: \.self) { index in
+                    Capsule()
+                        .fill(colors.warm)
+                        .frame(width: 3, height: barHeight(index: index))
+                        .animation(.easeOut(duration: 0.1), value: transcriber.level)
+                }
+            }
+            .frame(width: 26)
+
+            Text(displayText)
+                .font(.subheadline)
+                .foregroundStyle(transcriber.transcript.isEmpty ? colors.textTertiary : colors.textPrimary)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button {
+                transcriber.cancel()
+                onCancel()
+            } label: {
+                Text("取消")
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(colors.warning)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .background(
+            colors.surface,
+            in: RoundedRectangle(cornerRadius: YNTheme.Radius.composer, style: .continuous)
+        )
+        .overlay(alignment: .top) {
+            if dragOffset < -20 {
+                Text(dragOffset < -cancelThreshold ? "松手取消" : "上滑取消")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(dragOffset < -cancelThreshold ? colors.warning : colors.textTertiary)
+                    .offset(y: -22)
+            }
+        }
+    }
+
+    private var displayText: String {
+        switch transcriber.state {
+        case .requesting: return "正在准备麦克风…"
+        case .listening: return transcriber.transcript.isEmpty ? "在听…" : transcriber.transcript
+        case .finishing: return "正在整理…"
+        case .unavailable(let reason): return reason
+        case .idle: return transcriber.transcript
+        }
+    }
+
+    private func barHeight(index: Int) -> CGFloat {
+        let center = 2.0
+        let distance = abs(Double(index) - center) / center
+        let base: CGFloat = 4
+        let peak: CGFloat = 20
+        return max(base, base + (peak - base) * transcriber.level * CGFloat(1 - distance * 0.55))
+    }
+}

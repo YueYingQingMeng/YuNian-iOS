@@ -133,6 +133,13 @@ final class ChatViewModel: ObservableObject {
     private var lastSeenMessageCount = 0
     private var ttsTask: Task<Void, Never>?
 
+    /// 语音对话的一次性朗读请求（第 276 轮）。
+    ///
+    /// 用户既然按住了说话，就是打算**听**回复 —— 所以这一轮的回复落地后必须朗读，
+    /// 不受全局「自动朗读」开关（默认关）影响。它是**一次性**的：
+    /// 这一轮助手消息落地就消费掉，绝不留到下一轮（否则普通打字的回复会突然出声）。
+    private var pendingVoiceRead = false
+
     private var draftKey: String { "chat.draft.\(companionId)" }
 
     /// 当前生效的模型名（输入栏下方显示）。
@@ -525,15 +532,67 @@ final class ChatViewModel: ObservableObject {
     /// 4. 用户没有正在听另一条（`ttsStates` 里没有进行中的状态）
     private func autoReadIfNeeded(_ messages: [ChatSession.Message]) {
         defer { lastSeenMessageCount = messages.count }
-        guard didFinishInitialLoad else { return }
-        guard messages.count == lastSeenMessageCount + 1 else { return }
-        guard let last = messages.last, last.role == .assistant else { return }
-        guard !last.isSticker, last.imageData == nil else { return }
-        guard !last.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        guard ttsStates.values.allSatisfy({ $0.isFailure }) else { return }
-        guard let repo = environment.apiConfigs,
-              TtsSettings.load(from: repo).autoRead else { return }
+        guard let last = messages.last else { return }
+        let decision = Self.voiceReadDecision(
+            initialLoadDone: didFinishInitialLoad,
+            messageCountDelta: messages.count - lastSeenMessageCount,
+            lastIsAssistantText: last.role == .assistant && !last.isSticker
+                && last.imageData == nil
+                && !last.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            ttsIdle: ttsStates.values.allSatisfy({ $0.isFailure }),
+            voiceReadPending: pendingVoiceRead,
+            globalAutoRead: {
+                guard let repo = environment.apiConfigs else { return false }
+                return TtsSettings.load(from: repo).autoRead
+            }()
+        )
+        // 一次性标记无论读不读都要消费：它只属于"这一轮刚落地的这条"，
+        // 留到下一轮会让普通打字的回复突然出声。
+        if decision.consumeVoiceRead { pendingVoiceRead = false }
+        guard decision.shouldSpeak else { return }
         speak(last)
+    }
+
+    /// 是否朗读刚落地的这条回复 —— 纯判定，抽出来自测（第 276 轮）。
+    ///
+    /// 规则顺序（每一条都必须过，否则"突然出声"）：
+    /// 1. 历史已灌完、恰好新增一条、那条是助手文本、当前没在朗读别的 —— 基本门槛；
+    /// 2. **语音对话的一次性请求优先**：按住说了话就一定要听到回复，无视全局开关；
+    /// 3. 否则才看全局「自动朗读」开关（默认关）。
+    ///
+    /// 一次性标记只要走过基本门槛就消费 —— 即便那条是图片/表情（不满足文本条件），
+    /// 也属于"这一轮"，不能顺延给下一轮。
+    nonisolated static func voiceReadDecision(
+        initialLoadDone: Bool,
+        messageCountDelta: Int,
+        lastIsAssistantText: Bool,
+        ttsIdle: Bool,
+        voiceReadPending: Bool,
+        globalAutoRead: Bool
+    ) -> (shouldSpeak: Bool, consumeVoiceRead: Bool) {
+        let basicGate = initialLoadDone && messageCountDelta == 1 && ttsIdle
+        // 标记在通过门槛后就消费（哪怕这条不是可朗读文本）——它属于这一轮。
+        let consume = basicGate && voiceReadPending
+        let speakable = basicGate && lastIsAssistantText
+        let should = speakable && (voiceReadPending || globalAutoRead)
+        return (should, consume)
+    }
+
+    /// 语音对话：识别出的文字**直接作为这一轮输入发送**，并要求朗读回复一次。
+    ///
+    /// 与 `sendText()` 的区别只有两点：
+    /// 1. 文字由 `SpeechTranscriber` 现场识别，不走草稿框（说完即发）；
+    /// 2. 置一次性朗读标记 —— 这一轮的回复落地会朗读，与全局开关无关。
+    ///
+    /// 发送本身完全复用 `sendText()` 的落库/重试/通知链路，不另起一套。
+    func sendVoiceConversation(_ transcript: String) {
+        let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, phase == .idle else { return }
+        // 朗读线路没配也不用在这里拦：`speak()` 会把失败原因写到那条回复下方，
+        // 与手动点「朗读」走同一条取证路径。静默才是更糟的结果。
+        pendingVoiceRead = true
+        draft = text
+        sendText()
     }
 
     /// 停止朗读并清掉过程状态（失败提示保留）。

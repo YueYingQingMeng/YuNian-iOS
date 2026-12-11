@@ -43,11 +43,20 @@ final class SpeechTranscriber: NSObject, ObservableObject {
     private var hasTap = false
     private let log = Logger(subsystem: "com.yunian.ai", category: "speech")
 
+    /// 用户已在 `start()` 的权限回调返回前要求停止（第 276 轮语音对话暴露的竞态）。
+    ///
+    /// 场景：按住说话时，权限弹窗刚弹出用户就松手了。此时 `state` 还是 `.requesting`，
+    /// `stop()` 无法真正停掉一个还没启动的识别；等权限回调回来，`start()` 会把状态
+    /// 推到 `.listening` 并开始听 —— 表现成「松手了还在听」。
+    /// 与 `VoiceRecorder` 的同类处理对称：记下意图，等 `start()` 走到就绪点时立刻收尾。
+    private var stopRequestedWhileStarting = false
+
     /// 开始听。已在进行中时是幂等的。
     func start(locale: Locale = .current) async {
         guard state == .idle || isUnavailable else { return }
         state = .requesting
         transcript = ""
+        stopRequestedWhileStarting = false
 
         // 1. 权限（麦克风 + 语音识别）
         guard await requestPermissions() else {
@@ -104,6 +113,15 @@ final class SpeechTranscriber: NSObject, ObservableObject {
             return
         }
 
+        // ⚠️ 权限回调期间用户可能已经松手（语音对话）。此时不要进入 listening，
+        // 否则就成了"松手还在听"。音频已经 start 了，立刻停掉并回到 idle。
+        guard !stopRequestedWhileStarting else {
+            stopRequestedWhileStarting = false
+            stopEngine()
+            state = .idle
+            return
+        }
+
         state = .listening
 
         // 6. 结果回调
@@ -133,9 +151,14 @@ final class SpeechTranscriber: NSObject, ObservableObject {
     /// 停止并返回已识别的文本。
     @discardableResult
     func stop() -> String {
+        // 还在等权限回调：识别任务根本没建，这里停不了它。记下意图，
+        // start() 走到就绪点时会检查并立刻收尾（见上面的 stopRequestedWhileStarting）。
+        if state == .requesting {
+            stopRequestedWhileStarting = true
+        }
         request?.endAudio()
         stopEngine()
-        if state == .listening || state == .finishing {
+        if state == .listening || state == .finishing || state == .requesting {
             state = .idle
         }
         return transcript.trimmingCharacters(in: .whitespacesAndNewlines)
