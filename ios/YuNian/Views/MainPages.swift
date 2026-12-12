@@ -56,6 +56,12 @@ struct ConversationsView: View {
     @State private var pinnedLoaded = false
     @State private var mutedLoaded = false
 
+    /// 抽屉宽度：留一条缝，能看出"后面还有一页"，又不会露出半截大标题。
+    /// 0.80 而不是 0.78 —— 左边那条缝只该是"提示还有一页"，不该是一段正文。
+    private var drawerWidth: CGFloat {
+        UIScreen.main.bounds.width * 0.80
+    }
+
     private func closeDrawer() {
         withAnimation(reduceMotion ? nil : .easeIn(duration: 0.18)) {
             drawerOpen = false
@@ -205,13 +211,28 @@ struct ConversationsView: View {
                 //
                 // 用 ZStack 覆盖而不是 `.sheet`：抽屉要"滑出"而不是从底部弹起，
                 // 而且打开时背景仍然可见（Aru 就是这样）。
+                //
+                // ⚠️ 第 283 轮修的两处几何（真机截图暴露的）：
+                //   1. ZStack 默认**居中**对齐 —— 上一版的 0.78 宽面板就停在屏幕中间，
+                //      左边漏出一条页面，看起来像"贴了一块到中间"而不是抽屉。
+                //      → 这里给面板套一层满屏 frame 并显式 `.leading`。
+                //   2. 面板没铺到状态栏：`.ignoresSafeArea` 写在面板内部
+                //      （见 `CorridorDrawer` 的底），内容仍留在安全区里。
                 if drawerOpen {
-                    Color.black.opacity(0.22)
+                    // 遮罩：全屏（含状态栏、底栏），点它关闭。
+                    // 0.22 → 0.46：白面板与背后的画布原本几乎同亮度，
+                    // 遮罩太浅时"谁在前面"读不出来；而且透出来的半截行文字
+                    // （"…19 条"、右箭头）会和抽屉里的内容抢注意力。
+                    // 0.46 刚好把背后压成"背景"，又不到黑掉的程度。
+                    Color.black.opacity(0.46)
                         .ignoresSafeArea()
                         .transition(.opacity)
                         .onTapGesture { closeDrawer() }
-                        .accessibilityLabel("关闭走廊")
-                        .accessibilityAddTraits(.isButton)
+                        // 遮罩是"点一下关掉"的懒办法，不是给读屏用户的按钮：
+                        // 它铺满整屏，若暴露成一个 402×874 的「关闭走廊」按钮，
+                        // 读屏用户会先撞上一个巨大的空按钮。面板右上角有真的 ×。
+                        .accessibilityHidden(true)
+                        .zIndex(1)
 
                     CorridorDrawer(
                         rows: ordered,
@@ -219,11 +240,16 @@ struct ConversationsView: View {
                         onNewConversation: { onSwitchToContacts() },
                         onOpenSettings: { onSwitchToMe() },
                         onOpenGroups: { drawerGroupTarget = true },
+                        onOpenContacts: { onSwitchToContacts() },
                         onClose: { closeDrawer() }
                     )
-                    .frame(width: UIScreen.main.bounds.width * 0.78)
-                    .transition(.move(edge: .leading))
-                    .zIndex(1)
+                    .frame(width: drawerWidth, alignment: .leading)
+                    // 满屏 frame 只负责"贴着左边、从上到下"；面板自己定宽。
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    // `.move(edge: .leading)` 是按**修饰后**的视图走的，套了满屏 frame
+                    // 就变成整屏平移；这里用 offset 才是刚好走面板宽度。
+                    .transition(.offset(x: -drawerWidth))
+                    .zIndex(2)
                 }
             }
             .navigationDestination(item: $drawerChatTarget) { id in
