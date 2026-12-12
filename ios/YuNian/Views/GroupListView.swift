@@ -32,7 +32,12 @@ struct GroupListView: View {
     var body: some View {
         let c = YNTheme.palette(scheme)
         return List {
-            YNPageHeader(kicker: "多人对话", title: "群聊")
+            // 第 284 轮：kicker 统一成"予念"（另外两页都是品牌名，
+            // 只有这里写的是分类名），计数从"没人知道在数什么"的空处
+            // 移到副标题。
+            YNPageHeader(kicker: "予念",
+                         title: "群聊",
+                         subtitle: groups.isEmpty ? "还没有群" : "\(groups.count) 个群")
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
@@ -58,6 +63,14 @@ struct GroupListView: View {
                         } label: {
                             groupRow(group, c)
                         }
+                        .listRowBackground(Color.clear)
+                        .alignmentGuide(.listRowSeparatorLeading) { _ in
+                            YNTheme.Space.lg + 44 + YNTheme.Space.md
+                        }
+                        .listRowInsets(EdgeInsets(top: YNTheme.Space.sm,
+                                                  leading: YNTheme.Space.lg,
+                                                  bottom: YNTheme.Space.sm,
+                                                  trailing: YNTheme.Space.lg))
                         .swipeActions(edge: .trailing) {
                             Button(role: .destructive) {
                                 deleteTarget = group
@@ -124,7 +137,7 @@ struct GroupListView: View {
         let summary = summaries[group.groupId]
         return HStack(alignment: .top, spacing: YNTheme.Space.md) {
             // 群头像：与角色头像同一套渲染（首字兜底）。
-            YNAvatarHalo(avatarURL: group.avatarUrl, name: group.name, size: 48)
+            YNAvatarHalo(avatarURL: group.avatarUrl, name: group.name, size: 44)
 
             VStack(alignment: .leading, spacing: 4) {
                 // ── 上排：群名 ······ 时间 ──
@@ -138,7 +151,7 @@ struct GroupListView: View {
 
                     if let timestamp = summary?.lastMessageAt {
                         Text(ListTimeFormat.string(milliseconds: timestamp))
-                            .font(.footnote)
+                            .font(.caption)
                             .foregroundStyle(c.textTertiary)
                             .monospacedDigit()
                             // 时间不能被群名挤没：让群名先截断

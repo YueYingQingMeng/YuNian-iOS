@@ -99,7 +99,11 @@ struct RootView: View {
                 .tabItem { Label("通讯录", systemImage: "person.2") }
                 .tag(Tab.contacts)
 
-            MeView()
+            // 第 284 轮：App 锁开关交给「我」页自己的导航栏（原来是 TabView 上的悬浮层，
+            // 一颗没有文字的锁图标，位置和质感都不对）。
+            MeView(appLockEnabled: appLock.enabled,
+                   appLockBusy: appLock.isAuthenticating,
+                   onToggleAppLock: { appLock.toggleEnabled(environment: environment) })
                 .tabItem { Label("我", systemImage: "person.crop.circle") }
                 .tag(Tab.me)
         }
@@ -112,39 +116,6 @@ struct RootView: View {
         // TabView 这一层，于是选中项呈现系统蓝 —— 与整屏紫/暖色根本不搭。
         // 在 TabView 上设一次，三个标签一起生效。
         .tint(YNTheme.palette(scheme).accent)
-        // App 锁开关（第 254 轮）：仅「我」页签显示。
-        //
-        // ## 为什么位置妥协在"我"页签右上悬浮
-        // TabView 层挂 `.toolbar` 不渲染（三个页签各自是 NavigationStack，
-        // 工具栏归它们所有，而那些文件不在本层可改范围）；
-        // 放置在其他位置都会遮住对话页/通讯录的工具栏。
-        // 放在导航栏行之下右侧、且只在「我」根页，是唯一零冲突的位置。
-        .overlay(alignment: .top) {
-            if selection == .me {
-                lockToggle
-                    .padding(.top, 56)   // 导航栏行之下
-                    .padding(.trailing, YNTheme.Space.lg)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var lockToggle: some View {
-        Button {
-            appLock.toggleEnabled(environment: environment)
-        } label: {
-            Image(systemName: appLock.enabled ? "lock.fill" : "lock.open")
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(appLock.enabled ? YNTheme.palette(scheme).warm
-                                                 : YNTheme.palette(scheme).textTertiary)
-                .frame(width: 36, height: 36)
-                .contentShape(Rectangle())
-                .background(.ultraThinMaterial, in: Circle())
-        }
-        .buttonStyle(.plain)
-        .disabled(appLock.isAuthenticating)
-        .accessibilityLabel(appLock.enabled ? "关闭 App 锁" : "开启 App 锁")
-        .accessibilityHint(appLock.enabled ? "需要验证后关闭" : "开启后进入 App 需要 Face ID 或密码")
     }
 
     /// 从 `app_meta` 重读外观两键。

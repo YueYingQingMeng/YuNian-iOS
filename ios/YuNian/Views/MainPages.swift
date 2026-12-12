@@ -38,12 +38,21 @@ struct ConversationsView: View {
     @State private var appeared = false
     /// 左侧抽屉「走廊」（第 272 轮，借 Aru 的主入口结构）。
     @State private var drawerOpen = false
-    /// 抽屉里点某个角色时要推的会话。用 `navigationDestination(item:)` 而不是
-    /// `NavigationLink` —— 抽屉活在导航栈外层的 ZStack 里，包一层 Link
-    /// 会得到一个"点了没反应"的链接。
-    @State private var drawerChatTarget: Int64?
-    /// 抽屉里点「群聊」→ 推群列表。
-    @State private var drawerGroupTarget = false
+    /// 抽屉里点某一行之后要推的页面。
+    ///
+    /// 为什么是**一个**枚举而不是两个状态：
+    /// `navigationDestination` 在同一个节点上只能有一个生效（见调用点），
+    /// 而抽屉里有两个去向（会话 / 群列表）。
+    ///
+    /// 用 `navigationDestination(item:)` 而不是 `NavigationLink`：
+    /// 抽屉活在导航栈外层的 ZStack 里，包一层 Link 会得到一个"点了没反应"的链接。
+    @State private var drawerRoute: DrawerRoute?
+
+    /// 抽屉的去向。
+    enum DrawerRoute: Hashable {
+        case chat(Int64)
+        case groups
+    }
 
     /// 置顶 / 免打扰的会话 id，存 `app_meta`（读写集中在 `ConversationFlagsStore`）。
     /// 置顶数组**最新的排最前** —— 列表的置顶区就按这个顺序排。
@@ -55,6 +64,12 @@ struct ConversationsView: View {
     /// 会把用户已有的置顶 / 免打扰全部清掉。所以分别记录、分别锁写。
     @State private var pinnedLoaded = false
     @State private var mutedLoaded = false
+
+    /// 页头副标题：会话数 + 未读。空列表时这一页显示的是空态，用不到它。
+    private var rowsSubtitle: String {
+        let unread = rows.filter(\.hasUnread).count
+        return unread > 0 ? "\(rows.count) 个会话 · \(unread) 条未读" : "\(rows.count) 个会话"
+    }
 
     /// 抽屉宽度：留一条缝，能看出"后面还有一页"，又不会露出半截大标题。
     /// 0.80 而不是 0.78 —— 左边那条缝只该是"提示还有一页"，不该是一段正文。
@@ -111,7 +126,13 @@ struct ConversationsView: View {
                         // 而现在的 `YNPageHeader` 只作为内容区第一行、宽度由父容器决定，
                         // 在十几个二级页上都没再出过问题。系统大标题做不到的是
                         // **细体**与**副标题** —— Aru 的页头两样都要。
-                        YNPageHeader(kicker: "予念", title: "对话")
+                        // 副标题写"有几个会话、几条未读"：
+                        // 这个信息原来放在右上角的胶囊里，和「新建」「搜索」两个
+                        // 按钮挤在同一颗胶囊中，一个孤零零的数字「3」——
+                        // 用户读不出来是"3 个会话"还是"3 条未读"。
+                        YNPageHeader(kicker: "予念",
+                                     title: "对话",
+                                     subtitle: rowsSubtitle)
                             .listRowSeparator(.hidden)
                             .listRowBackground(Color.clear)
                             .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
@@ -143,9 +164,6 @@ struct ConversationsView: View {
                                 }
                                 // 首屏逐个入场（只给第一组、只跑一次；减弱动态效果时不播）
                                 .opacity(appeared ? 1 : 0)
-                                // 第 282 轮：去分隔线。Aru 的列表靠留白分行，
-                                // 分隔线 + 细行距会把两行文字压成一团表格。
-                                .listRowSeparator(.hidden)
                                 .offset(y: appeared ? 0 : 6)
                                 .animation(reduceMotion ? nil
                                            : YNTheme.Motion.quick.delay(entryDelay(index)),
@@ -178,8 +196,14 @@ struct ConversationsView: View {
                                     }
                                 }
                                 .listRowBackground(Color.clear)
-                                // 第 282 轮：与会话列表一致，去分隔线靠留白分行。
-                                .listRowSeparator(.hidden)
+                                // 第 284 轮：分隔线回来，但**从文字列起笔**（不对齐头像）。
+                                // 第 282 轮去掉分隔线是为了让行"透气"，可同一屏里
+                                // 「通讯录」和「群聊」都带分隔线，只有这一页光秃秃 ——
+                                // 三个一级页读起来像三个 App。统一交给系统，
+                                // 靠 `listRowSeparatorLeading` 把线推到头像右侧。
+                                .alignmentGuide(.listRowSeparatorLeading) { _ in
+                                    YNTheme.Space.lg + 40 + YNTheme.Space.md
+                                }
                                 .listRowInsets(EdgeInsets(top: YNTheme.Space.sm,
                                                           leading: YNTheme.Space.lg,
                                                           bottom: YNTheme.Space.sm,
@@ -236,10 +260,10 @@ struct ConversationsView: View {
 
                     CorridorDrawer(
                         rows: ordered,
-                        onOpenConversation: { id in drawerChatTarget = id },
+                        onOpenConversation: { id in drawerRoute = .chat(id) },
                         onNewConversation: { onSwitchToContacts() },
                         onOpenSettings: { onSwitchToMe() },
-                        onOpenGroups: { drawerGroupTarget = true },
+                        onOpenGroups: { drawerRoute = .groups },
                         onOpenContacts: { onSwitchToContacts() },
                         onClose: { closeDrawer() }
                     )
@@ -249,14 +273,25 @@ struct ConversationsView: View {
                     // `.move(edge: .leading)` 是按**修饰后**的视图走的，套了满屏 frame
                     // 就变成整屏平移；这里用 offset 才是刚好走面板宽度。
                     .transition(.offset(x: -drawerWidth))
+                    // 底栏属于 TabView 的 chrome，会浮在抽屉上；抽屉在场时
+                    // 由它自己声明隐藏 —— 抽屉一消失这条声明就跟着消失，
+                    // 不会污染子页面（聊天页要收底栏）。
+                    .toolbar(.hidden, for: .tabBar)
                     .zIndex(2)
                 }
             }
-            .navigationDestination(item: $drawerChatTarget) { id in
-                ChatView(companionId: id)
-            }
-            .navigationDestination(isPresented: $drawerGroupTarget) {
-                GroupListView()
+            // ⚠️ 第 284 轮：**一个视图只能挂一个 `navigationDestination`**。
+            //
+            // 原来是两个并列：`.navigationDestination(item: $drawerChatTarget)`
+            // 与 `.navigationDestination(isPresented: $drawerGroupTarget)`。
+            // 同一节点上的两个目标，SwiftUI 只会认一个 —— 实测「点角色进会话」
+            // 能用，而「点群聊」点了没任何反应（抽屉照常关上，导航不到）。
+            // 合并成一个带路由枚举的目标。
+            .navigationDestination(item: $drawerRoute) { route in
+                switch route {
+                case .chat(let id): ChatView(companionId: id)
+                case .groups:       GroupListView()
+                }
             }
             // 大标题交回系统（`.largeTitle` = 34pt 粗体，与设计要的量级一致）。
             //
@@ -272,9 +307,19 @@ struct ConversationsView: View {
             // 抽屉打开时藏掉导航栏。
             // 不藏的话汉堡与搜索胶囊会**浮在抽屉上面**（工具栏属于导航栈的
             // chrome，永远画在内容之上，zIndex 管不到它）。
+            //
+            // ⚠️ 第 284 轮：这里**只能改参数值**，不能换成
+            // `if hidden { … } else { … }` 这样的分支（我曾试过）——
+            // 分支会改变视图身份，`.navigationDestination` 随之被重建，
+            // 抽屉里「点角色 / 点群聊」就都变成"点了没反应"。
             .toolbar(drawerOpen ? .hidden : .visible, for: .navigationBar)
-            // 底栏同理：它也属于 TabView 的 chrome，会浮在抽屉上。
-            .toolbar(drawerOpen ? .hidden : .visible, for: .tabBar)
+            // ⚠️ 底栏不在这里断言。
+            //
+            // 之前写成 `.toolbar(drawerOpen ? .hidden : .visible, for: .tabBar)`，
+            // 那条 `.visible` 是**断言**，会把子页面（聊天页）自己声明的
+            // `.toolbar(.hidden, for: .tabBar)` 覆盖掉 —— 真机截图里进会话后
+            // 底栏还在，白占 80pt。现在底栏的隐藏挂在抽屉自己身上
+            // （见下面的 `CorridorDrawer`）：抽屉不在场时什么都不说。
             .toolbar {
                 // ── 左：汉堡单独一个 ──
                 //
@@ -310,29 +355,6 @@ struct ConversationsView: View {
                         Image(systemName: "magnifyingglass")
                     }
                     .accessibilityLabel("搜索所有聊天记录")
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    // 计数：只显示数字，不显示「个 / 未读」这类字 ——
-                    // 它现在挨着两个按钮，长文案会把胶囊撑得很宽。
-                    // 「几个会话」靠上下文已经清楚了；未读用一个小点表示。
-                    if !rows.isEmpty {
-                        HStack(spacing: 3) {
-                            Text("\(rows.count)")
-                                .font(.footnote.weight(.medium))
-                                .monospacedDigit()
-                            if unreadTotal > 0 {
-                                Circle()
-                                    .fill(c.accent)
-                                    .frame(width: 6, height: 6)
-                            }
-                        }
-                        .foregroundStyle(c.textTertiary)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(
-                            unreadTotal > 0 ? "\(rows.count) 个会话，\(unreadTotal) 个未读"
-                                            : "\(rows.count) 个会话"
-                        )
-                    }
                 }
             }
             .alert("无法载入会话", isPresented: errorPresented) {
@@ -588,18 +610,18 @@ private struct ConversationRow: View {
 
     var body: some View {
         let c = YNTheme.palette(scheme)
-        // 信息层级照 Aru：**上排「标题 + 日期」、下排「预览 + 条数」**。
+        // 信息层级：**上排「头像 + 标题 + 日期」、下排「预览 + 未读点」**。
         //
-        // 与之前（中间列 + 右侧竖排）的区别：右列的时间与条数分别与
-        // 名字、预览**同一基线**，两行各自成对 —— Aru 就是这么排的，
-        // 读起来是「这一行有两层信息」而不是「左边一坨 + 右边一坨」。
-        // 头像保留（那是身份，不是层级）；配色仍用系统语义色。
-        HStack(alignment: .top, spacing: YNTheme.Space.md) {
-            // 第 282 轮：**去掉头像**。Aru 的会话列表行里没有头像 ——
-            // 头像在这个页面是"身份"，可它把每行撑成一个灰色圆 + 字母的块，
-            // 三个角色并排时整屏像骨架屏。名字与预览本身就能认出是谁，
-            // 头像留给通讯录（那里"人"才是主语）。
-            VStack(alignment: .leading, spacing: 4) {
+        // ⚠️ 第 284 轮：**头像回来了**。
+        //
+        // 第 282 轮把头像去掉，理由是"Aru 的会话行里没有头像、名字本身就是身份"。
+        // 但真机一看，同一屏里「通讯录」有小鱼的脸、「会话列表」没有 ——
+        // 同一个人在两组列表里长得不一样，而会话列表恰是最需要"一眼认人"的地方。
+        // 头像不是层级，是识别锚点：留着它，两行文字才读得顺。
+        HStack(spacing: YNTheme.Space.md) {
+            YNAvatarHalo(avatarURL: row.avatarUrl, name: row.name, size: 40)
+
+            VStack(alignment: .leading, spacing: 3) {
                 // ── 上排：标题 ······ 置顶/免打扰标记 ······ 日期 ──
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     Text(row.name)
@@ -625,7 +647,7 @@ private struct ConversationRow: View {
 
                     if let timestamp = row.lastMessageAt {
                         Text(Self.timeString(timestamp))
-                            .font(.footnote)
+                            .font(.caption)
                             .foregroundStyle(c.textTertiary)
                             .monospacedDigit()
                             // 时间不能被标题挤没：让标题先截断
@@ -633,7 +655,7 @@ private struct ConversationRow: View {
                     }
                 }
 
-                // ── 下排：预览 ······ 条数 · 未读点 ──
+                // ── 下排：预览 ······ 未读点 ──
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(row.lastMessageFromUser ? "我：\(row.preview)" : row.preview)
                         .font(.subheadline)
@@ -642,22 +664,15 @@ private struct ConversationRow: View {
 
                     Spacer(minLength: 8)
 
-                    // 条数（Aru 下排放的是消息条数）—— 与「共 N 条」同一口径，
-                    // 都是 `messageCount`，不会有"列表说 12、进去数出 9"。
-                    if row.messageCount > 0 {
-                        Text("\(row.messageCount) 条")
-                            .font(.caption2)
-                            .foregroundStyle(c.textTertiary)
-                            .monospacedDigit()
-                            .layoutPriority(1)
-                    }
-
                     if showsUnread {
                         // 信息 App 的未读标记：实心圆点，不是数字角标
                         //（数字留给 App 图标角标那种真正的计数场景）。
                         Circle()
                             .fill(c.accent)
                             .frame(width: 8, height: 8)
+                            // 与预览文字的光学基线对齐：圆点没有基线，
+                            // `.firstTextBaseline` 会把它推到行顶。
+                            .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + 4 }
                             .accessibilityHidden(true)
                     }
                 }
@@ -791,6 +806,12 @@ struct ContactsView: View {
     /// 行会在滚动时反复求值，逐行查库会掉帧。
     @State private var messageCounts: [Int64: Int] = [:]
 
+    /// 人设摘要，去掉作者自带的省略号。
+    private static func trimmedSummary(_ companion: CompanionRepository.Companion) -> String {
+        let summary = CompanionHubStats.personaSummary(for: companion)
+        return summary.hasSuffix("…") ? String(summary.dropLast()) : summary
+    }
+
     var body: some View {
         let c = YNTheme.palette(scheme)
         NavigationStack {
@@ -829,7 +850,9 @@ struct ContactsView: View {
                 } else {
                     List {
                         // 第 282 轮：与会话列表同一套页头（副标题 + 细体大标题）。
-                        YNPageHeader(kicker: "予念", title: "通讯录")
+                        YNPageHeader(kicker: "予念",
+                                     title: "通讯录",
+                                     subtitle: "\(companions.count) 位角色")
                             .listRowSeparator(.hidden)
                             .listRowBackground(Color.clear)
                             .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
@@ -843,8 +866,11 @@ struct ContactsView: View {
                                         // 头像（第 222 轮第二次修正：**列表行里不再用自绘光晕**）。
                                         // 自绘光晕是 1.62× 的溢出绘制，是"内容被裁"的重点嫌疑；
                                         // 光晕保留在角色页/个人卡这种独立卡片上（那里有空间、也不会挤压别的内容）。
+                                        // 第 284 轮：三张列表的头像统一 44pt
+                                        // （原来是 52 / 48 / 40 各一档 —— 同一个人
+                                        // 在三个页面里长得不一样大，是纯粹的漂移）。
                                         CompanionAvatar(avatarURL: companion.avatarUrl,
-                                                        name: companion.name, size: 52)
+                                                        name: companion.name, size: 44)
                                         VStack(alignment: .leading, spacing: 3) {
                                             Text(companion.name)
                                                 .font(.body.weight(.medium))
@@ -855,7 +881,11 @@ struct ContactsView: View {
                                             // "你是小鱼，一个温柔体贴、有点粘人的AI女友。你喜欢分…"）
                                             // —— 列表里像一堵墙，还把名字挤没了。
                                             // 摘要只取**用户真正填过的字段**，且与角色页同用一个函数。
-                                            Text(CompanionHubStats.personaSummary(for: companion))
+                                            // 第 284 轮：摘要自带一个"…"（40 字上限），
+                                            // 行宽不够时 SwiftUI 再补一个 —— 屏幕上就是
+                                            // "…体贴…"。行内先把这个尾巴去掉，
+                                            // 让省略号只由排版决定出现在哪。
+                                            Text(Self.trimmedSummary(companion))
                                                 .font(.subheadline)
                                                 .foregroundStyle(c.textSecondary)
                                                 .lineLimit(1)
@@ -907,6 +937,9 @@ struct ContactsView: View {
                             }
                         }
                         .listRowBackground(Color.clear)
+                                .alignmentGuide(.listRowSeparatorLeading) { _ in
+                                    YNTheme.Space.lg + 44 + YNTheme.Space.md
+                                }
                                 .listRowInsets(EdgeInsets(top: YNTheme.Space.sm,
                                                           leading: YNTheme.Space.lg,
                                                           bottom: YNTheme.Space.sm,
@@ -933,15 +966,6 @@ struct ContactsView: View {
             .navigationBarTitleDisplayMode(.large)
             // 点行 = 去聊天（主操作），改人设走左滑 —— 与记忆/技能页的手势语言一致
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    if !companions.isEmpty {
-                        Text("\(companions.count)")
-                            .font(.footnote.weight(.medium))
-                            .foregroundStyle(c.textTertiary)
-                            .monospacedDigit()
-                            .accessibilityLabel("\(companions.count) 位角色")
-                    }
-                }
                 ToolbarItem(placement: .topBarTrailing) {
                     // 一个「+」菜单放两种建角色的方式：新建（自己写人设）/
                     // 导入角色卡（PNG 或 JSON —— 引擎早就能解析，之前两端都没有入口）

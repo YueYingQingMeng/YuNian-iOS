@@ -80,6 +80,10 @@ struct GroupChatView: View {
         // 右上只有一个 `…` 菜单，不再把「群设置」摆成一个常驻图标 ——
         // 低频入口藏在菜单里，聊天页顶栏留给"这一群是谁"。
         .navigationBarTitleDisplayMode(.inline)
+        // 第 284 轮：进群聊也收起底栏 —— 单聊页（ChatView）早就这么做了，
+        // 群聊页漏了。浮动底栏叠在输入栏下面，既白占 80pt，
+        // 又让"现在在哪一层"变得含糊。
+        .toolbar(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 1) {

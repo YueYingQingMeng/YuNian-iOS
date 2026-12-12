@@ -740,21 +740,52 @@ private struct ChatViewContent: View {
     }
 
     private func timeDivider(_ date: Date, colors c: YNTheme.Palette) -> some View {
-        Text(Self.dividerFormatter.string(from: date))
+        Text(Self.dividerLabel(for: date))
             .font(.caption2)
             .foregroundStyle(c.textTertiary)
             .frame(maxWidth: .infinity)
             .padding(.top, YNTheme.Space.md)
-            .accessibilityLabel("时间：\(Self.dividerFormatter.string(from: date))")
+            .accessibilityLabel("时间：\(Self.dividerLabel(for: date))")
     }
 
-    /// `doesRelativeDateFormatting` 让今天显示「今天 14:30」、昨天显示「昨天 …」，
-    /// 更早显示日期 —— 与系统邮件/信息的时间文案一致。
-    private static let dividerFormatter: DateFormatter = {
+    /// 时间分隔线的文案。
+    ///
+    /// ⚠️ 第 284 轮：不再一律带年份。
+    ///
+    /// 原来用 `dateStyle = .medium`，中文下整屏都是「2026年12月3日 06:29」——
+    /// 一列日期比消息本身还长，而且年份在 99% 的对话里是噪音。
+    /// 现在按系统「信息」的口径：今天 / 昨天 / 今年只写月日 / 跨年才带年。
+    static func dividerLabel(for date: Date, now: Date = Date()) -> String {
+        let cal = Calendar.current
+        let time = timeFormatter.string(from: date)
+        if cal.isDateInToday(date) { return "今天 \(time)" }
+        if cal.isDateInYesterday(date) { return "昨天 \(time)" }
+        let sameYear = cal.component(.year, from: date) == cal.component(.year, from: now)
+        let day = sameYear ? monthDayFormatter.string(from: date)
+                           : yearMonthDayFormatter.string(from: date)
+        return "\(day) \(time)"
+    }
+
+    /// 中文下写成「12月3日」「2026年12月3日」—— 用模板而不是写死格式，
+    /// 换语言时不会剩下半截中文。
+    private static let monthDayFormatter: DateFormatter = {
         let f = DateFormatter()
-        f.doesRelativeDateFormatting = true
-        f.dateStyle = .medium
-        f.timeStyle = .short
+        f.setLocalizedDateFormatFromTemplate("MMMd")
+        return f
+    }()
+
+    private static let yearMonthDayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.setLocalizedDateFormatFromTemplate("yMMMd")
+        return f
+    }()
+
+    /// 24 小时制：聊天记录里的时间点不跟系统 12/24 小时偏好走
+    /// （信息 App 也一直是 24 小时制，扫一列更整齐）。
+    private static let timeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_Hans_CN")
+        f.dateFormat = "HH:mm"
         return f
     }()
 
@@ -850,14 +881,19 @@ private struct ChatViewContent: View {
             ForEach(0..<3, id: \.self) { index in
                 HStack {
                     if index == 1 { Spacer(minLength: 72) }
+                    // ⚠️ 第 284 轮：骨架条原来用 `c.surfaceElevated`（#F2F2F7），
+                    // 而画布是 #ECE8F7 起 —— 两者差 1~2 级，浅色下**完全看不见**，
+                    // "首次进页面正在读历史"于是表现成一片空白，比不画骨架更糟。
+                    // 骨架属于"占位内容"，用主色的低透明度，深浅色都成立。
                     RoundedRectangle(cornerRadius: YNTheme.Radius.bubbleImage, style: .continuous)
-                        .fill(c.surfaceElevated)
+                        .fill(Color.primary.opacity(0.07))
                         .frame(width: index == 0 ? 210 : 150, height: index == 2 ? 64 : 48)
                     if index != 1 { Spacer(minLength: 72) }
                 }
             }
         }
-        .redacted(reason: .placeholder)
+        .padding(.top, YNTheme.Space.md)
+        .padding(.horizontal, YNTheme.Space.lg)
         .accessibilityHidden(true)
     }
 
@@ -986,10 +1022,19 @@ private struct ChatViewContent: View {
         guard new > old else { return }
 
         // 首次灌入历史：不是「新消息」，不计数、不动画。
-        // 位置已由 `.defaultScrollAnchor(.bottom)` 保证。
+        // ⚠️ 但**必须显式滚到底**（第 284 轮，真机截图驱动）。
+        //
+        // 这里原先写的是「位置已由 `.defaultScrollAnchor(.bottom)` 保证」——
+        // 实测不成立：`LazyVStack` 的锚点是按**当前已布局**的内容算的，
+        // 而历史是异步灌进来的，那一刻内容高度还只是"按首条估算"的值。
+        // 首条恰好是张长图/视频时，估算值远大于真实高度，锚点就落到
+        // 真实内容**下方**一整屏的位置 —— 表现就是"进聊天页一片空白"，
+        // 手指往上拖才把消息拖回来。显式滚到哨兵 `bottom` 才是确定的。
         if !didInitialScroll {
             didInitialScroll = true
             unseenCount = 0
+            // 不加动画：这是"落位"，不是"滚动"。动画反而会让人看见页面先跌一下。
+            reader.scrollTo("bottom", anchor: .bottom)
             return
         }
 
@@ -1135,8 +1180,10 @@ private struct MessageBubble: View {
                 // 第 282 轮：名字与"谁答的"并成**一行**。
                 // 原来占两行，每个助手回合都多出一行小灰字，一屏里它们比正文还多。
                 HStack(spacing: YNTheme.Space.sm) {
-                    CompanionAvatar(avatarURL: nil, name: companionName, size: 24)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    // 第 284 轮：圆角方块改圆形 —— 通讯录/会话列表都是圆头像，
+                    // 聊天页忽然方一下，同一个人在三个地方长三种样子。
+                    CompanionAvatar(avatarURL: nil, name: companionName, size: 26)
+                        .clipShape(Circle())
                     Text(companionName)
                         .font(.caption.weight(.medium))
                         .foregroundStyle(colors.textSecondary)
@@ -1157,11 +1204,19 @@ private struct MessageBubble: View {
                 bubbleContent
                     .padding(.horizontal, hasVisualContent ? 4 : 14 * appearance.paddingScale)
                     .padding(.vertical, hasVisualContent ? 4 : 10 * appearance.paddingScale)
+                    // ⚠️ 第 284 轮：**底色必须先画，再套 `maxWidth` 的框**。
+                    //
+                    // 原来是「frame(maxWidth:) → background」，而 `maxWidth` 的
+                    // frame 在拿到父容器的宽度提议时会**取满**（它只封顶、不收缩），
+                    // 于是背景把整个框都涂上色 —— 每条气泡都是一条顶到 75% 宽的黑板，
+                    // 「err 2」这种五个字的短句也不例外，气泡里靠右对齐的文字
+                    // 让左边空出半屏。改成先 `background` 再 `frame`：
+                    // 底色贴着内容走，外层那个 frame 只负责左右对齐。
+                    .background(bubbleColor, in: bubbleShape)
                     // 宽度上限：只**封顶**，不强制撑满 —— 短句仍然是一条短气泡。
                     // 用屏幕宽度折算，与预览页同一个口径。
                     .frame(maxWidth: bubbleMaxWidth,
                            alignment: hasVisualContent ? .center : (isUser ? .trailing : .leading))
-                    .background(bubbleColor, in: bubbleShape)
                     // 用户气泡带一层**品牌色淡光**：它是"我"说的话，
                     // 在深色画布上需要比助手气泡更"跳"一点（tinted shadow，
                     // 不是黑色阴影 —— 见 DESIGN.md §6.4 Elevation.glow）。

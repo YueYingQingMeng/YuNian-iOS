@@ -18,6 +18,19 @@ struct MeView: View {
     @EnvironmentObject private var environment: AppEnvironment
     @Environment(\.colorScheme) private var scheme
 
+    // App 锁开关（第 284 轮从 RootView 的悬浮层搬进来）。
+    //
+    // 原来它是 `RootView` 挂在 TabView 上的一个 `.overlay`：一颗锁图标 +
+    // `.ultraThinMaterial` 圆底，浮在导航栏下面 56pt 处。真机上看不出那是什么 ——
+    // 没有文字、和页面标题并排、材质圆底在画布上像一块污渍。
+    // 锁属于「我」这一页的设置，位置就该是这一页的导航栏右上角。
+    //
+    // 用参数而不是 `@EnvironmentObject`：`MeView` 会被测试/预览直接构造，
+    // 缺环境对象会当场崩，而这些入口不该被一个可选功能拖死。
+    var appLockEnabled = false
+    var appLockBusy = false
+    var onToggleAppLock: (() -> Void)?
+
     @State private var ownerName = ""
     /// 是否已**成功**读到 Keychain 里已存的称呼（键不存在 = 全新用户，也算成功）。
     ///
@@ -48,10 +61,13 @@ struct MeView: View {
                 // 副标题放**角色名 + 渠道状态**：这一页是"我是谁、我连着什么"，
                 // 而不是"A 组设置、B 组设置"。把身份信息放进页头之后，
                 // 下面的个人卡就不用再重复说一遍。
-                YNPageHeader(
-                    kicker: channelReady ? "已连接" : "未配置渠道",
-                    title: "我"
-                )
+                // ⚠️ 第 284 轮：kicker 从「已连接 / 未配置渠道」改回品牌名。
+                //
+                // 另外两页的 kicker 都是"予念"（这一页属于谁），
+                // 只有这里是渠道状态 —— 读起来像"这个 App 叫已连接"。
+                // 渠道状态本来就有地方说：没配好时个人卡里有感叹号提示，
+                // 配好了「模型渠道」行的右侧就写着服务商名。
+                YNPageHeader(kicker: "予念", title: "我")
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
@@ -73,6 +89,7 @@ struct MeView: View {
             // 导航栏标题留空：页头已经有大标题。
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar { appLockToolbar }
             .task {
                 loadOnce()
                 // 每次这一页出现都问一次张数：导入完返回、或别处改了表情库，
@@ -81,6 +98,30 @@ struct MeView: View {
             }
         }
         .tint(YNTheme.palette(scheme).accent)
+    }
+
+    /// 导航栏右上角的 App 锁。
+    ///
+    /// 单独写成 `@ToolbarContentBuilder` 而不是内联 `if let`：
+    /// 内联条件会让 `.toolbar` 的重载解析跑到 `toolbar(_:for:)` 去，编译报
+    /// "trailing closure passed to parameter of type 'Visibility'"。
+    @ToolbarContentBuilder
+    private var appLockToolbar: some ToolbarContent {
+        if let onToggleAppLock {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(action: onToggleAppLock) {
+                    Image(systemName: appLockEnabled ? "lock.fill" : "lock.open")
+                        .foregroundStyle(appLockEnabled
+                                         ? YNTheme.palette(scheme).accent
+                                         : YNTheme.palette(scheme).textSecondary)
+                }
+                .disabled(appLockBusy)
+                .accessibilityLabel(appLockEnabled ? "关闭 App 锁" : "开启 App 锁")
+                .accessibilityHint(appLockEnabled
+                                   ? "需要验证后关闭"
+                                   : "开启后进入 App 需要 Face ID 或密码")
+            }
+        }
     }
 
     /// 个人信息卡：大头像（首字）+ 内联改称呼 + **渠道状态 / 版本号**。
