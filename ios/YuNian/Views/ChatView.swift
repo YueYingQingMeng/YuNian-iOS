@@ -1132,21 +1132,18 @@ private struct MessageBubble: View {
             // 说话人身份：助手一组的第一条显示头像 + 名字。
             // 借 Aru 的做法 —— 整屏只有气泡时，聊天页读起来"没有人在说话"。
             if showsIdentity, !isUser {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: YNTheme.Space.sm) {
-                        CompanionAvatar(avatarURL: nil, name: companionName, size: 24)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        Text(companionName)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(colors.textSecondary)
-                    }
-                    // 第二行：这一轮是谁答的。缩进到名字起始位置（头像 24 + 间距），
-                    // 让它读起来是名字的附属信息，而不是独立一行。
+                // 第 282 轮：名字与"谁答的"并成**一行**。
+                // 原来占两行，每个助手回合都多出一行小灰字，一屏里它们比正文还多。
+                HStack(spacing: YNTheme.Space.sm) {
+                    CompanionAvatar(avatarURL: nil, name: companionName, size: 24)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    Text(companionName)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(colors.textSecondary)
                     if let turnMeta, !turnMeta.isEmpty {
                         Text(turnMeta)
                             .font(.caption2)
                             .foregroundStyle(colors.textTertiary)
-                            .padding(.leading, 24 + YNTheme.Space.sm)
                             .lineLimit(1)
                     }
                 }
@@ -1171,10 +1168,24 @@ private struct MessageBubble: View {
                     // 浮起感：0 = 完全平的，1 = 现在的观感偏强。
                     // 只给用户气泡 —— 助手气泡再加阴影会让整屏"浮起来"，
                     // 长对话里非常吵（Aru 也是只让一侧有）。
-                    .ynElevation(isUser && appearance.lift > 0.01
-                                 ? YNTheme.Elevation.glow(colors.accent,
-                                                          radius: 4 + 12 * appearance.lift)
-                                 : YNTheme.Elevation.Spec(color: .clear, radius: 0, y: 0))
+                    // 第 282 轮：用户气泡改深色后，品牌色光晕配上去很怪 ——
+                    // 浮起感改用气泡自己的深色做投影，「浮起感」那个开关仍然有效。
+                    //
+                    // 助手气泡补一层**极淡的中性投影**：画布现在是带色度的浅紫，
+                    // 白色气泡与它几乎同亮度，没有投影就看不出边界（Aru 靠暖底衬白气泡，
+                    // 我们不照搬配色，就用这一层投影把"面"分出来）。
+                    // 图片/表情不套气泡底，也就不给投影。
+                    .ynElevation(
+                        isUser
+                            ? (appearance.lift > 0.01
+                                ? YNTheme.Elevation.glow(colors.userBubble,
+                                                         radius: 4 + 12 * appearance.lift)
+                                : YNTheme.Elevation.Spec(color: .clear, radius: 0, y: 0))
+                            : (hasVisualContent
+                                ? YNTheme.Elevation.Spec(color: .clear, radius: 0, y: 0)
+                                : YNTheme.Elevation.Spec(color: Color.black.opacity(0.05),
+                                                         radius: 6, y: 1))
+                    )
                     .contextMenu {
                     if !message.text.isEmpty, message.imageData == nil, !message.isSticker {
                         Button {
@@ -1475,7 +1486,9 @@ private struct MessageBubble: View {
     private var bubbleColor: Color {
         // 用户气泡恒定不透明：它是品牌色，"我说的"那一边淡下去会显得没底气。
         // 助手气泡按材质档位调不透明度（柔和 1.0 / 半磨砂 0.82 / 轻玻璃 0.62）。
-        isUser ? colors.accent : colors.surface.opacity(appearance.material.assistantOpacity)
+        // 第 282 轮：用户气泡从品牌紫改成深色中性（`userBubble`）。
+        // 满屏紫气泡太吵；"用户=深、助手=浅"一眼能读懂，品牌紫退回可点元素。
+        isUser ? colors.userBubble : colors.surface.opacity(appearance.material.assistantOpacity)
     }
 
     private var bubbleShape: some Shape {
@@ -1539,12 +1552,14 @@ struct CompanionAvatar: View {
     }
 
     private var placeholder: some View {
+        // 第 282 轮：占位从"灰圆 + 灰字"改成品牌浅底 + 品牌字。
+        // 灰圆在一屏里出现三四次时，整屏就像未加载完的骨架屏。
         Circle()
-            .fill(.secondary.opacity(0.16))
+            .fill(YNTheme.brandAccent.opacity(0.14))
             .overlay {
                 Text(String(name.prefix(1)))
                     .font(.headline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(YNTheme.brandAccent)
             }
     }
 }
@@ -1733,16 +1748,15 @@ private struct ChatComposer: View {
                     }
                 )
 
+                // 第 282 轮：文本框**不再自带底** —— 底整条胶囊给（见外层
+                // `.background(…Capsule())`）。原来"图标 + 带底输入框 + 发送"
+                // 是三个零件，读起来像工具栏而不是输入条。
                 TextField("发消息", text: $model.draft, axis: .vertical)
                     .font(.body)
                     .lineLimit(1...5)
                     .textFieldStyle(.plain)
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, 8)
                     .padding(.vertical, 11)
-                    .background(
-                        reduceTransparency ? colors.surface : colors.surface.opacity(0.92),
-                        in: RoundedRectangle(cornerRadius: YNTheme.Radius.composer, style: .continuous)
-                    )
                     .focused($focused)
                     .submitLabel(.send)
                     .onSubmit {
@@ -1761,24 +1775,16 @@ private struct ChatComposer: View {
             }
             }   // voiceMode 的 else 分支结束
 
-            // 当前模型：把"正在用的是哪个"直接摊出来，不用去设置里翻。
+            // 第 282 轮：去掉输入栏下方那行模型名。
             //
-            // ⚠️ 这里**只放模型名**，不放 token 数字：输入框上方是"现在用什么"，
-            // 而"这一轮花了多少"属于那一轮 —— 它在**「本轮收据」**里
-            // （供应商回执口径，第 207 轮起每回合写入 `token_usage`
-            //  + `prompt_audit`）。
-            //
-            // 这段注释此前写着"iOS 拿不到 per-turn 用量 / `token_usage` 运行时无人写"，
-            // 那是第 207 轮之前的情况 —— 已按现状更正（同一类"注释撒谎"）。
-            if let modelName = model.activeModelName {
-                Text(modelName)
-                    .font(.caption2)
-                    .foregroundStyle(colors.textTertiary)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .lineLimit(1)
-                    .accessibilityLabel("当前模型：\(modelName)")
-            }
+            // "正在用哪个模型"不是输入时要想的事，而它恰好横在输入条与底栏之间，
+            // 把聊天页最下面那截塞成了三段。Aru 没有这一行；模型名在助手消息头上
+            // 已经有（「谁答的」），设置里也能看。
         }
+        // 第 282 轮：整条输入栏是一条胶囊（+ / 语音 / 占位 / 发送都在里面）。
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(colors.surface, in: Capsule())
         .padding(.horizontal, YNTheme.Space.lg)
         .padding(.vertical, YNTheme.Space.sm)
         // 系统输入栏的做法：材质底 + 顶部分隔线（与「信息」App 一致）。
@@ -1799,30 +1805,21 @@ private struct ChatComposer: View {
 
 
     @ViewBuilder
+    /// 发送按钮。
+    ///
+    /// 第 282 轮：从 `.glassProminent`（一个实心大圆）改成纯图标 ——
+    /// 输入栏整体已经是一条胶囊，再套一个实心圆就是"胶囊里放了个按钮"，
+    /// 禁用态还会在浅色胶囊上留下一块灰饼。群聊输入栏是同一套。
     private var sendButton: some View {
-        if #available(iOS 26.0, *) {
-            Button(action: model.sendText) {
-                Image(systemName: "arrow.up")
-                    .font(.body.weight(.bold))
-                    .frame(width: 28, height: 28)
-            }
-            .buttonStyle(.glassProminent)
-            .tint(colors.accent)
-            .disabled(!model.canSend)
-            .frame(minWidth: 44, minHeight: 44)
-            .accessibilityLabel("发送")
-        } else {
-            Button(action: model.sendText) {
-                Image(systemName: "arrow.up")
-                    .font(.body.weight(.bold))
-                    .frame(width: 28, height: 28)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(colors.accent)
-            .disabled(!model.canSend)
-            .frame(minWidth: 44, minHeight: 44)
-            .accessibilityLabel("发送")
+        Button(action: model.sendText) {
+            Image(systemName: "arrow.up.circle.fill")
+                .font(.title2)
+                .foregroundStyle(model.canSend ? colors.accent : colors.textTertiary)
+                .frame(minWidth: 36, minHeight: 36)
         }
+        .buttonStyle(.plain)
+        .disabled(!model.canSend)
+        .accessibilityLabel("发送")
     }
 
     @ViewBuilder

@@ -49,7 +49,9 @@ struct YNPageHeader: View {
                     .foregroundStyle(c.textSecondary)
             }
             Text(title)
-                .font(.largeTitle.weight(.bold))
+                // 第 282 轮：细体。Aru 的大标题是 thin —— 粗体大标题配细正文
+                // 会让整页头重脚轻。
+                .font(.largeTitle.weight(.light))
                 .foregroundStyle(c.textPrimary)
                 // 一行就够 —— 标题不该换行。换行说明它太长，去改文案。
                 .lineLimit(1)

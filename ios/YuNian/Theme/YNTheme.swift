@@ -52,6 +52,22 @@ enum YNTheme {
         let warning: Color
         let danger: Color
 
+        /// 画布渐变的两端（第 282 轮）。
+        ///
+        /// 第 260 轮把画布改成了**纯** `systemGroupedBackground`，
+        /// 理由是"系统 App 没有画布"。但那一步走过头了：纯灰底 + 灰头像 +
+        /// 满屏分隔线，整屏没有一个"面"是亮的，观感是灰、闷、像未完成的工程。
+        /// Aru 的画布是柔和渐晕（`12-视觉参照.md` §3），我们用自己的冷紫调做同一种
+        /// **质感** —— 不照搬它的暖米色。
+        let canvasTop: Color
+        let canvasBottom: Color
+
+        /// 用户气泡底色。
+        ///
+        /// 从品牌紫改成**深色中性**：满屏紫色气泡太吵，而"用户=深、助手=浅"
+        /// 是聊天软件一眼能读懂的对比。品牌紫退回它该在的地方 —— 可点元素。
+        let userBubble: Color
+
         /// 画布光源 —— 保留 API，新设计里不再有。
         let canvasGlow: Color
         let canvasGlowWarm: Color
@@ -94,10 +110,34 @@ enum YNTheme {
             success: Color(uiColor: .systemGreen),
             warning: Color(uiColor: .systemOrange),
             danger: Color(uiColor: .systemRed),
+            canvasTop: canvasTopColor,
+            canvasBottom: canvasBottomColor,
+            userBubble: userBubbleColor,
             canvasGlow: .clear,
             canvasGlowWarm: .clear
         )
     }
+
+    /// 画布上端：比系统分组底**亮一档**的冷紫白。
+    static let canvasTopColor = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.075, green: 0.070, blue: 0.100, alpha: 1)   // #13121A
+            : UIColor(red: 0.925, green: 0.910, blue: 0.969, alpha: 1)   // #ECE8F7
+    })
+
+    /// 画布下端：更接近白，页面越往下越亮（内容重心在下）。
+    static let canvasBottomColor = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.043, green: 0.040, blue: 0.060, alpha: 1)   // #0B0A0F
+            : UIColor(red: 0.961, green: 0.949, blue: 0.984, alpha: 1)   // #F5F2FB
+    })
+
+    /// 用户气泡：深色中性（带一点紫，和品牌色同族但不抢戏）。
+    static let userBubbleColor = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.400, green: 0.370, blue: 0.500, alpha: 1)   // #665E80
+            : UIColor(red: 0.200, green: 0.180, blue: 0.245, alpha: 1)   // #332E3E
+    })
 
     /// 品牌色 —— 唯一自定义色。
     ///

@@ -99,18 +99,17 @@ struct ConversationsView: View {
                     }
                 } else {
                     List {
-                        // ⚠️ 第 222 轮第二次修正（真机截图驱动）：
-                        // **页头交回系统的 `.largeTitle`**，不再自绘。
+                        // 第 282 轮：页头改回自绘 `YNPageHeader`（副标题 + 细体大标题）。
                         //
-                        // 第一版我自绘了 `YNPageHeader`（大标题 + 右侧计数 + 副标题），
-                        // 真机上标题被**切掉第一个字**、右侧计数被切到屏幕外 ——
-                        // 表现是"整行比屏幕宽、被居中后两侧裁掉"。
-                        // 我按这个假设改过一轮（中间列 maxWidth + 去掉 fixedSize），
-                        // **没有修好**。既然自绘几何在这台设备上不可靠，
-                        // 就用系统的大标题：量级一样（34pt 粗体），几何由系统保证。
-                        //
-                        // 计数不再与标题同行 —— 放到工具栏尾部（见下面的 toolbar），
-                        // 那里是系统管理的位置，不会参与内容宽度计算。
+                        // 第 222 轮那次裁字的根因是 `Spacer + fixedSize` 让整行超宽，
+                        // 而现在的 `YNPageHeader` 只作为内容区第一行、宽度由父容器决定，
+                        // 在十几个二级页上都没再出过问题。系统大标题做不到的是
+                        // **细体**与**副标题** —— Aru 的页头两样都要。
+                        YNPageHeader(kicker: "予念", title: "对话")
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+
                         Section {
                             ForEach(Array(ordered.enumerated()), id: \.element.id) { index, row in
                                 let isPinned = pinnedIds.contains(row.companionId)
@@ -138,6 +137,9 @@ struct ConversationsView: View {
                                 }
                                 // 首屏逐个入场（只给第一组、只跑一次；减弱动态效果时不播）
                                 .opacity(appeared ? 1 : 0)
+                                // 第 282 轮：去分隔线。Aru 的列表靠留白分行，
+                                // 分隔线 + 细行距会把两行文字压成一团表格。
+                                .listRowSeparator(.hidden)
                                 .offset(y: appeared ? 0 : 6)
                                 .animation(reduceMotion ? nil
                                            : YNTheme.Motion.quick.delay(entryDelay(index)),
@@ -170,6 +172,8 @@ struct ConversationsView: View {
                                     }
                                 }
                                 .listRowBackground(Color.clear)
+                                // 第 282 轮：与会话列表一致，去分隔线靠留白分行。
+                                .listRowSeparator(.hidden)
                                 .listRowInsets(EdgeInsets(top: YNTheme.Space.sm,
                                                           leading: YNTheme.Space.lg,
                                                           bottom: YNTheme.Space.sm,
@@ -234,7 +238,10 @@ struct ConversationsView: View {
             // 真机上标题被切掉第一个字、右侧计数被切到屏幕外
             // （`Spacer + fixedSize` 让整行超宽后被居中裁掉）。
             // 现在计数在 `.topBarTrailing` 的胶囊旁边，那里由系统管几何。
-            .navigationTitle("对话")
+            .navigationTitle("")
+            // ⚠️ 第 282 轮实测：标题留空 + `.inline` 时，iOS 26 会让 `.searchable`
+            // 的搜索框**接管整条导航栏**，汉堡与右上胶囊被挤掉（AX 树里都没有）。
+            // 保持 `.large` 才两全：系统不画大标题（title 是空的），工具栏照常在。
             .navigationBarTitleDisplayMode(.large)
             // 抽屉打开时藏掉导航栏。
             // 不藏的话汉堡与搜索胶囊会**浮在抽屉上面**（工具栏属于导航栈的
@@ -562,9 +569,10 @@ private struct ConversationRow: View {
         // 读起来是「这一行有两层信息」而不是「左边一坨 + 右边一坨」。
         // 头像保留（那是身份，不是层级）；配色仍用系统语义色。
         HStack(alignment: .top, spacing: YNTheme.Space.md) {
-            YNAvatarHalo(avatarURL: row.avatarUrl, name: row.name,
-                         size: 48, unread: showsUnread)
-
+            // 第 282 轮：**去掉头像**。Aru 的会话列表行里没有头像 ——
+            // 头像在这个页面是"身份"，可它把每行撑成一个灰色圆 + 字母的块，
+            // 三个角色并排时整屏像骨架屏。名字与预览本身就能认出是谁，
+            // 头像留给通讯录（那里"人"才是主语）。
             VStack(alignment: .leading, spacing: 4) {
                 // ── 上排：标题 ······ 置顶/免打扰标记 ······ 日期 ──
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
@@ -794,7 +802,12 @@ struct ContactsView: View {
                     }
                 } else {
                     List {
-                        // 页头同样交回系统大标题（第 222 轮第二次修正，原因见会话列表处）
+                        // 第 282 轮：与会话列表同一套页头（副标题 + 细体大标题）。
+                        YNPageHeader(kicker: "予念", title: "通讯录")
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+
                         Section {
                             ForEach(companions) { companion in
                                 NavigationLink {
@@ -887,7 +900,10 @@ struct ContactsView: View {
             // 右边的按钮挤开），并且**合并进同一个 `.toolbar`**。
             // 之前拆成两个 `.toolbar` 块，同一个位置放了两次东西，
             // 谁生效取决于 SwiftUI 的合并顺序 —— 那是不该依赖的东西。
-            .navigationTitle("通讯录")
+            .navigationTitle("")
+            // ⚠️ 第 282 轮实测：标题留空 + `.inline` 时，iOS 26 会让 `.searchable`
+            // 的搜索框**接管整条导航栏**，汉堡与右上胶囊被挤掉（AX 树里都没有）。
+            // 保持 `.large` 才两全：系统不画大标题（title 是空的），工具栏照常在。
             .navigationBarTitleDisplayMode(.large)
             // 点行 = 去聊天（主操作），改人设走左滑 —— 与记忆/技能页的手势语言一致
             .toolbar {

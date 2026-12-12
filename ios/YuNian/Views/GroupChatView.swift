@@ -248,7 +248,7 @@ struct GroupChatView: View {
                 .foregroundStyle(isUser ? c.onAccent : c.textPrimary)
                 .padding(.horizontal, 13)
                 .padding(.vertical, 9)
-                .background(isUser ? c.accent : c.surface,
+                .background(isUser ? c.userBubble : c.surface,
                             in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .frame(maxWidth: UIScreen.main.bounds.width * 0.72,
                        alignment: isUser ? .trailing : .leading)
