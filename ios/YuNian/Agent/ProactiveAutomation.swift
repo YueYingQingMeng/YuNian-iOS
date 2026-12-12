@@ -134,11 +134,21 @@ enum ProactiveAutomation {
     }
 
     /// 气泡下方的诚实标注。
-    static func makeupLabel(scheduledAt: Date, now: Date) -> String {
+    ///
+    /// `calendar` 可注入（第 286 轮）：默认 `Calendar.current` 就是设备本地时区，
+    /// 但测试机与 CI 的时区不同 —— 用例固定按北京时间造 `Date`，
+    /// 而这里若读设备时区（CI 是 UTC），"今天"会判错、时刻会整体偏 8 小时，
+    /// 于是 `XCTAssertTrue(label.contains("9:00"))` 在 CI 上红、在本机绿。
+    /// 传进来的日历同时决定"是不是同一天"和"格式化成几点"，
+    /// 两件事必须用同一个时区，否则标注会说"今天 1:00"。
+    static func makeupLabel(scheduledAt: Date, now: Date,
+                            calendar: Calendar = .current) -> String {
         let formatter = DateFormatter()
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
         formatter.dateStyle = .medium
         formatter.timeStyle = .short
-        let sameDay = Calendar.current.isDate(scheduledAt, inSameDayAs: now)
+        let sameDay = calendar.isDate(scheduledAt, inSameDayAs: now)
         let day = sameDay ? "今天" : formatter.string(from: scheduledAt)
         formatter.dateStyle = .none
         formatter.timeStyle = .short

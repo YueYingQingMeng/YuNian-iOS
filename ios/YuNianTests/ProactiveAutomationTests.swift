@@ -108,7 +108,7 @@ final class ProactiveAutomationTests: XCTestCase {
     func testMakeupLabelStatesScheduledTimeAndCatchUp() {
         let scheduled = date(2026, 12, 11, 9, 0)
         let now = date(2026, 12, 11, 12, 0)
-        let label = ProactiveAutomation.makeupLabel(scheduledAt: scheduled, now: now)
+        let label = ProactiveAutomation.makeupLabel(scheduledAt: scheduled, now: now, calendar: calendar)
         XCTAssertTrue(label.contains("今天"), "同一天应说「今天」而不是完整日期")
         XCTAssertTrue(label.contains("9:00"), "要写明原本想说的时刻")
         XCTAssertTrue(label.contains("打开时补上"), "必须诚实说明是补发的")
@@ -117,8 +117,27 @@ final class ProactiveAutomationTests: XCTestCase {
     func testMakeupLabelUsesDateForOtherDay() {
         let scheduled = date(2026, 12, 10, 9, 0)
         let now = date(2026, 12, 11, 12, 0)
-        let label = ProactiveAutomation.makeupLabel(scheduledAt: scheduled, now: now)
+        let label = ProactiveAutomation.makeupLabel(scheduledAt: scheduled, now: now, calendar: calendar)
         XCTAssertFalse(label.contains("今天"))
         XCTAssertTrue(label.contains("打开时补上"))
+    }
+
+    /// 设备时区与传入日历不一致时，**以传入日历为准**。
+    ///
+    /// 这就是 CI 上红、本机绿的那条：用例按北京时间造 `Date`，
+    /// 而 CI 的模拟器在 UTC —— 原先 `makeupLabel` 读 `Calendar.current`，
+    /// 同一时刻被显示成 01:00（还跨不跨日也跟着变）。标注要么全按设备时区、
+    /// 要么全按传入日历，不能一半一半。
+    func testMakeupLabelHonorsInjectedCalendarNotDeviceTimeZone() {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let scheduled = date(2026, 12, 11, 9, 0)   // 北京时间 09:00 = UTC 01:00
+        let now = date(2026, 12, 11, 12, 0)
+        let label = ProactiveAutomation.makeupLabel(scheduledAt: scheduled,
+                                                   now: now,
+                                                   calendar: utc)
+        XCTAssertTrue(label.contains("1:00"), "UTC 下应显示 01:00，实际：\(label)")
+        XCTAssertFalse(label.contains("9:00"), "不该混用设备时区的时刻，实际：\(label)")
+        XCTAssertTrue(label.contains("今天"), "两个时刻在 UTC 下仍是同一天")
     }
 }
