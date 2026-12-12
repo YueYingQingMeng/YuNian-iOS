@@ -39,6 +39,8 @@ import SwiftUI
 struct GroupChatView: View {
 
     let groupId: Int64
+    /// 从全局搜索进来时要落到的那条消息（库行 id）。见 `messageList` 的注释。
+    var focusMessageId: Int64? = nil
 
     @EnvironmentObject private var environment: AppEnvironment
     @Environment(\.colorScheme) private var scheme
@@ -64,6 +66,13 @@ struct GroupChatView: View {
     @State private var notice: String?
     /// 已经轮转过几轮 —— 决定这一轮从谁开始（见 `speakingOrder`）。
     @State private var turnIndex = 0
+
+    /// 首次灌入历史时已经落过位了吗（落底部 / 落到命中那条）。
+    @State private var didInitialScroll = false
+    /// 搜索定位后短暂标亮的那条。
+    @State private var highlightedMessageId: Int64?
+    /// 命中行不在已载入的 200 条里时的如实说明。
+    @State private var focusNotice: String?
 
     var body: some View {
         let c = YNTheme.palette(scheme)
@@ -179,7 +188,18 @@ struct GroupChatView: View {
                     }
 
                     ForEach(history, id: \.messageId) { row in
-                        messageRow(row, c).id(row.messageId)
+                        messageRow(row, c)
+                            // 搜索定位后的短暂标亮（与单聊同一套：底色 + 2 秒后淡出）。
+                            .background {
+                                if highlightedMessageId == row.messageId {
+                                    RoundedRectangle(cornerRadius: YNTheme.Radius.notice)
+                                        .fill(c.accentSoft)
+                                        .padding(.horizontal, -8)
+                                        .padding(.vertical, -4)
+                                        .transition(.opacity)
+                                }
+                            }
+                            .id(row.messageId)
                     }
 
                     if running {
@@ -197,10 +217,49 @@ struct GroupChatView: View {
                 .padding(.vertical, 12)
             }
             .onChange(of: history.count) { _, _ in
+                // ⚠️ 第 286 轮（D11）：从全局搜索进来时，落点不是群底部，
+                // 是**命中的那一条** —— 搜到的那句话往往就是用户想要的上下文。
+                //
+                // 但群历史只载最近 200 条（`GroupChatView.reload`）：命中更早的行
+                // 根本没在内存里，`scrollTo` 会静默无效。那种情况如实说，
+                // 不能假装定位成功把人扔到群底部 —— 和单聊的 `ChatView` 同一口径。
+                if !didInitialScroll {
+                    didInitialScroll = true
+                    if let target = focusMessageId,
+                       history.contains(where: { $0.messageId == target }) {
+                        // 不加动画：这是"落位"，不是"滚动"。
+                        proxy.scrollTo(target, anchor: .center)
+                        highlight(target)
+                    } else {
+                        if focusMessageId != nil {
+                            focusNotice = "这条消息在更早的记录里，已停在最新位置。"
+                        }
+                        proxy.scrollTo("bottom", anchor: .bottom)
+                    }
+                    return
+                }
                 withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
             }
             .onChange(of: running) { _, _ in
                 withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
+            }
+            .overlay(alignment: .bottom) {
+                if let focusNotice {
+                    Text(focusNotice)
+                        .font(.footnote)
+                        .foregroundStyle(c.textPrimary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(.regularMaterial, in: Capsule())
+                        .padding(.bottom, 10)
+                        .task {
+                            try? await Task.sleep(nanoseconds: 3_500_000_000)
+                            withAnimation(.easeIn(duration: 0.3)) {
+                                self.focusNotice = nil
+                            }
+                        }
+                        .transition(.opacity)
+                }
             }
         }
     }
@@ -290,6 +349,17 @@ struct GroupChatView: View {
     /// （一条没有名字的气泡比"成员"更让人困惑）。
     private func name(for row: MessageRepository.HistoryRow) -> String {
         senderCompanion(row.senderId)?.name ?? "成员"
+    }
+
+    /// 把命中那条标 2 秒 —— 定位之后用户还得确认"是这一条"。
+    /// 不做常驻标记：会和多选态、错误条抢同一块视觉语言。
+    private func highlight(_ id: Int64) {
+        withAnimation(.easeOut(duration: 0.18)) { highlightedMessageId = id }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard highlightedMessageId == id else { return }
+            withAnimation(.easeIn(duration: 0.45)) { highlightedMessageId = nil }
+        }
     }
 
     // MARK: - 输入栏

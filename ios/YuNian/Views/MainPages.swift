@@ -93,7 +93,6 @@ struct ConversationsView: View {
         let filtered = ConversationRepository.filter(rows, query: query)
         // 置顶区排最前（在搜索过滤之后排 —— 搜索结果里置顶的同样靠前）
         let ordered = sortedWithPinnedFirst(filtered, pinnedIds: pinnedIds)
-        let unreadTotal = rows.filter(\.hasUnread).count
 
         return NavigationStack {
             ZStack {

@@ -9,11 +9,21 @@ import UIKit
 /// Apple 约束：`ios/APPLE-DESIGN-CONSTRAINTS.md`
 struct ChatView: View {
     let companionId: Int64
+    /// 从全局搜索结果进来时要**定位**的那条消息（库行 id）。
+    ///
+    /// ⚠️ 第 285 轮：原先搜索结果只带 `companionId`，点进去落在会话**底部**
+    /// （最新一条）—— 用户搜"上周那句话"，落地后还得自己往上翻到那一条，
+    /// 相当于搜索把他送回了起点。这里带上命中行，进页后滚到它并短暂标一下。
+    var focusMessageId: Int64? = nil
 
     @EnvironmentObject private var environment: AppEnvironment
 
     var body: some View {
-        ChatViewContent(companionId: companionId, environment: environment)
+        ChatViewContent(
+            companionId: companionId,
+            environment: environment,
+            focusMessageId: focusMessageId
+        )
     }
 }
 
@@ -22,6 +32,13 @@ private struct ChatViewContent: View {
     @StateObject private var model: ChatViewModel
     /// sheet 里的子视图（如 StickerPickerView）需要它。
     @EnvironmentObject private var environment: AppEnvironment
+
+    /// 从搜索结果进来时要定位的那条消息（库行 id），nil 表示正常落到底部。
+    let focusMessageId: Int64?
+    /// 定位成功后的短暂高亮 —— 让用户看清"就是这一条"，而不是面对一屏消息自己找。
+    @State private var highlightedMessageId: UUID?
+    /// 命中消息不在已加载窗口里时的诚实说明（只出现一次，几秒后自己走）。
+    @State private var focusNotice: String?
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -81,7 +98,8 @@ private struct ChatViewContent: View {
         }
     }
 
-    init(companionId: Int64, environment: AppEnvironment) {
+    init(companionId: Int64, environment: AppEnvironment, focusMessageId: Int64? = nil) {
+        self.focusMessageId = focusMessageId
         _model = StateObject(wrappedValue: ChatViewModel(
             companionId: companionId,
             environment: environment
@@ -107,10 +125,27 @@ private struct ChatViewContent: View {
                         if phase == .typing { scrollToBottom(reader) }
                     }
                     .overlay(alignment: .bottom) {
-                        if unseenCount > 0 && !isNearBottom {
-                            newMessagesButton(reader: reader, colors: c)
-                                .padding(.bottom, 10)
+                        VStack(spacing: 8) {
+                            if let focusNotice {
+                                Text(focusNotice)
+                                    .font(.footnote)
+                                    .foregroundStyle(c.textPrimary)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 10)
+                                    .background(.regularMaterial, in: Capsule())
+                                    .task {
+                                        try? await Task.sleep(nanoseconds: 3_500_000_000)
+                                        withAnimation(.easeIn(duration: 0.3)) {
+                                            self.focusNotice = nil
+                                        }
+                                    }
+                                    .transition(.opacity)
+                            }
+                            if unseenCount > 0 && !isNearBottom {
+                                newMessagesButton(reader: reader, colors: c)
+                            }
                         }
+                        .padding(.bottom, 10)
                     }
             }
         }
@@ -648,6 +683,18 @@ private struct ChatViewContent: View {
                             }
                         )
                         .padding(.top, divider ? YNTheme.Space.xs : groupSpacing(index: index, previous: previous, current: message))
+                        // 搜索定位后的短暂高亮（第 285 轮）。
+                        // 用底色而不是描边：气泡本身已有圆角与描边语义，
+                        // 再叠一层边框会和"选中"混淆；底色只是背景，不改变气泡形状。
+                        .background {
+                            if highlightedMessageId == message.id {
+                                RoundedRectangle(cornerRadius: YNTheme.Radius.notice)
+                                    .fill(c.accentSoft)
+                                    .padding(.horizontal, -10)
+                                    .padding(.vertical, -4)
+                                    .transition(.opacity)
+                            }
+                        }
                         .id(message.id)
                     }
 
@@ -755,39 +802,14 @@ private struct ChatViewContent: View {
     /// 原来用 `dateStyle = .medium`，中文下整屏都是「2026年12月3日 06:29」——
     /// 一列日期比消息本身还长，而且年份在 99% 的对话里是噪音。
     /// 现在按系统「信息」的口径：今天 / 昨天 / 今年只写月日 / 跨年才带年。
+    ///
+    /// ⚠️ 第 285 轮：规则搬进 `MessageTimeFormat`。全局搜索结果行原先自己写了一份
+    /// `.formatted(date: .abbreviated, …)`，同一条消息在搜索页是
+    /// 「2026年12月12日 14:16」、在聊天页是「12月3日 06:29」—— 同一个 App 两套口径。
+    /// 现在两处共用同一个实现，这里只留一个转发以保持调用点不变。
     static func dividerLabel(for date: Date, now: Date = Date()) -> String {
-        let cal = Calendar.current
-        let time = timeFormatter.string(from: date)
-        if cal.isDateInToday(date) { return "今天 \(time)" }
-        if cal.isDateInYesterday(date) { return "昨天 \(time)" }
-        let sameYear = cal.component(.year, from: date) == cal.component(.year, from: now)
-        let day = sameYear ? monthDayFormatter.string(from: date)
-                           : yearMonthDayFormatter.string(from: date)
-        return "\(day) \(time)"
+        MessageTimeFormat.label(for: date, now: now)
     }
-
-    /// 中文下写成「12月3日」「2026年12月3日」—— 用模板而不是写死格式，
-    /// 换语言时不会剩下半截中文。
-    private static let monthDayFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.setLocalizedDateFormatFromTemplate("MMMd")
-        return f
-    }()
-
-    private static let yearMonthDayFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.setLocalizedDateFormatFromTemplate("yMMMd")
-        return f
-    }()
-
-    /// 24 小时制：聊天记录里的时间点不跟系统 12/24 小时偏好走
-    /// （信息 App 也一直是 24 小时制，扫一列更整齐）。
-    private static let timeFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "zh_Hans_CN")
-        f.dateFormat = "HH:mm"
-        return f
-    }()
 
     /// 一屏内 LazyVStack 用 0 间距，改由每条自己带上边距 ——
     /// 这样才能按「是否同一组」给出不同的呼吸感。
@@ -1033,6 +1055,22 @@ private struct ChatViewContent: View {
         if !didInitialScroll {
             didInitialScroll = true
             unseenCount = 0
+
+            // ⚠️ 第 285 轮：从全局搜索进来时，落点不是底部，是**命中的那一条**。
+            // 用户搜"上周那句话"，把他扔到最新消息等于让他重新找一遍。
+            if let target = resolvedFocusMessage() {
+                isNearBottom = false
+                // 同一次布局里直接落位（不加动画）：这是"落位"，不是"滚动"，
+                // 动画会让人看见页面先跌到底再弹上来。
+                reader.scrollTo(target.id, anchor: .center)
+                highlight(target.id)
+                return
+            }
+            if focusMessageId != nil {
+                // 命中行不在已载入的最近 100 条里 —— 如实说，不要假装定位成功。
+                focusNotice = "这条消息在更早的记录里，已停在最新位置。"
+            }
+
             // 不加动画：这是"落位"，不是"滚动"。动画反而会让人看见页面先跌一下。
             reader.scrollTo("bottom", anchor: .bottom)
             return
@@ -1044,6 +1082,26 @@ private struct ChatViewContent: View {
             unseenCount = 0
         } else {
             unseenCount += new - old
+        }
+    }
+
+    /// 找到命中消息（按库行 id 比，不是按内容或时间 —— 同文同秒的消息真的存在）。
+    ///
+    /// 只查 `displayMessages`（完整列表）：搜索态下 `visibleMessages` 是过滤后的，
+    /// 拿它定位会"因为过滤了别条而找不到本来存在的命中行"。
+    private func resolvedFocusMessage() -> ChatSession.Message? {
+        guard let focusMessageId else { return nil }
+        return model.displayMessages.first { $0.storedId == focusMessageId }
+    }
+
+    /// 把命中那条标 2 秒 —— 定位之后用户还得确认"是这一条"。
+    /// 不做常驻标记：会和多选态、错误条抢同一块视觉语言。
+    private func highlight(_ id: UUID) {
+        withAnimation(.easeOut(duration: 0.18)) { highlightedMessageId = id }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard highlightedMessageId == id else { return }
+            withAnimation(.easeIn(duration: 0.45)) { highlightedMessageId = nil }
         }
     }
 

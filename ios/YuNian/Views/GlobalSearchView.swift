@@ -1,5 +1,4 @@
 import SwiftUI
-import GRDB
 
 /// 全局消息搜索 —— 跨所有会话搜历史消息内容。
 ///
@@ -22,17 +21,9 @@ struct GlobalSearchView: View {
     @Environment(\.colorScheme) private var scheme
 
     @State private var query = ""
-    @State private var results: [SearchHit] = []
+    /// 解析逻辑在 `GlobalSearchHit`（可测：D11 就是这段 SQL 的 join 条件错了）。
+    @State private var results: [GlobalSearchHit] = []
     @State private var isSearching = false
-
-    /// 一条搜索结果。
-    private struct SearchHit: Identifiable {
-        let id: Int64
-        let companionId: Int64
-        let companionName: String
-        let text: String
-        let timestamp: Date
-    }
 
     // 第 260 轮起 `YNTheme` 全用系统语义色，浅深自动切换 —— 不需要判断 scheme。
     private var textPrimary: Color { YNTheme.palette(scheme).textPrimary }
@@ -62,15 +53,39 @@ struct GlobalSearchView: View {
                 Section {
                     ForEach(results) { hit in
                         NavigationLink {
-                            ChatView(companionId: hit.companionId)
+                            // `focusMessageId`：落到命中的那一条，而不是会话底部。
+                            // 群聊与单聊是两页两条导航路径 —— 不能混着走，
+                            // 否则群消息会开成某个角色的私聊（D11）。
+                            switch hit.kind {
+                            case .chat:
+                                ChatView(companionId: hit.conversationId, focusMessageId: hit.id)
+                            case .group:
+                                GroupChatView(groupId: hit.conversationId, focusMessageId: hit.id)
+                            }
                         } label: {
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack(spacing: 6) {
-                                    Text(hit.companionName)
+                                    // 群聊命中给个「群」标签：只写名字时，
+                                    // 群里那句和同名角色的私聊那句在列表里长得一模一样。
+                                    if hit.kind == .group {
+                                        Text("群")
+                                            .font(.caption2)
+                                            .foregroundStyle(textTertiary)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1)
+                                            .overlay {
+                                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                                    .strokeBorder(textTertiary.opacity(0.35), lineWidth: 0.5)
+                                            }
+                                    }
+                                    Text(hit.name)
                                         .font(.subheadline.weight(.medium))
                                         .foregroundStyle(textPrimary)
                                     Spacer()
-                                    Text(hit.timestamp.formatted(date: .abbreviated, time: .shortened))
+                                    // 与聊天页时间分隔线同一套口径（`MessageTimeFormat`）：
+                                    // 原先这里用 `.abbreviated`，同一条消息在搜索页是
+                                    // 「2026年12月12日 14:16」、在聊天页是「12月3日 06:29」。
+                                    Text(MessageTimeFormat.label(for: hit.timestamp))
                                         .font(.caption2)
                                         .foregroundStyle(textTertiary)
                                 }
@@ -92,7 +107,17 @@ struct GlobalSearchView: View {
         .background(YNCanvas())
         .navigationTitle("搜索消息")
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query, prompt: "搜索所有聊天记录")
+        // ⚠️ 第 285 轮：`placement` 必须显式指定。
+        //
+        // 用默认值时搜索栏藏在导航栏抽屉里，**要下拉才出现** —— 而这个页面存在的
+        // 唯一理由就是搜索：用户进来看到"搜索消息"标题、下面一行说明文字、
+        // 一片空白，会以为坏了（实测就是这个反应）。
+        // `.navigationBarDrawer(displayMode: .always)` 让它一进来就在。
+        .searchable(
+            text: $query,
+            placement: .navigationBarDrawer(displayMode: .always),
+            prompt: "搜索所有聊天记录"
+        )
         .onChange(of: query) { _, newValue in
             runSearch(newValue)
         }
@@ -111,43 +136,10 @@ struct GlobalSearchView: View {
             defer { isSearching = false }
             do {
                 let ids = try database.searchMessageIds(matching: trimmed, limit: 100)
-                results = try loadHits(ids: ids, database: database)
+                results = try GlobalSearchHit.load(ids: ids, database: database)
             } catch {
                 results = []
             }
-        }
-    }
-
-    /// 把消息 id 翻译成可展示的结果（角色名 + 正文 + 时间）。
-    private func loadHits(ids: [Int64], database: YuNianDatabase) throws -> [SearchHit] {
-        guard !ids.isEmpty else { return [] }
-        let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
-        let sql = """
-            SELECT m.id AS id, m.conversationId AS companionId, m.timestamp AS ts,
-                   b.content AS content, c.name AS name
-            FROM messages m
-            LEFT JOIN message_bodies b ON b.messageId = m.id
-            LEFT JOIN companions c ON c.id = m.conversationId
-            WHERE m.id IN (\(placeholders))
-              AND UPPER(m.type) NOT IN ('REASONING', 'TOOL_ACTIVITY')
-            ORDER BY m.timestamp DESC
-            """
-        let rows = try database.pool.read { db in
-            try GRDB.Row.fetchAll(db, sql: sql, arguments: StatementArguments(ids))
-        }
-        return rows.compactMap { r in
-            guard let id = r["id"] as Int64?,
-                  let companionId = r["companionId"] as Int64? else { return nil }
-            let content = (r["content"] as String?) ?? ""
-            guard !content.isEmpty else { return nil }
-            let ts = (r["ts"] as Int64?) ?? 0
-            return SearchHit(
-                id: id,
-                companionId: companionId,
-                companionName: (r["name"] as String?) ?? "未知角色",
-                text: content,
-                timestamp: Date(timeIntervalSince1970: Double(ts) / 1000)
-            )
         }
     }
 }
