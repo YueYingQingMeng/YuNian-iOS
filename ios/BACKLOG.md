@@ -157,6 +157,7 @@
 | 回合调度日志 `agent_dispatch_log`（E4） | 258 | `adde10a` |
 | **流式 usage 丢失修复**（`token_usage` 恒为空） | 258 | 本轮 |
 | Beta 4 发布（群聊 / 语音 / 主动留言 / 视觉重做 / 全局搜索修复） | 276–286 | `v1.0.0-ios-beta.4` |
+| Beta 5 发布（收据文案、Anthropic max_tokens、CI 增量构建） | 287 | `v1.0.0-ios-beta.5` |
 
 ---
 

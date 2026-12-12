@@ -35,6 +35,13 @@ env:
   CARGO_TERM_COLOR: always
   # 减少增量编译体积，CI 上无意义
   CARGO_INCREMENTAL: 0
+  # ⚠️ 第 287 轮：DerivedData 路径必须**固定**，否则 actions/cache 无从缓存。
+  # Xcode 默认把 DerivedData 放在 ~/Library/Developer/Xcode/DerivedData/<工程名>-<路径哈希>，
+  # 哈希随 checkout 路径变化，缓存 key 无法稳定匹配。显式指定后：
+  #   · 模拟器 job 与真机 job 各用一份（配置不同，混用反而触发全量重编）
+  #   · 缓存只存 Build/ 与 SourcePackages/（Intermediates 里的 module cache 是机器相关的，不存）
+  YN_DD_SIM: ${{ github.workspace }}/dd-sim
+  YN_DD_DEVICE: ${{ github.workspace }}/dd-device
 
 jobs:
   # ── 0. 契约检查（Linux runner，便宜且快）─────────────────────────
@@ -340,6 +347,28 @@ jobs:
           test -x /usr/local/bin/xcodegen || { echo "xcodegen 二进制不在 /usr/local/bin"; exit 1; }
           /usr/local/bin/xcodegen --version
 
+      # ⚠️ 第 287 轮：缓存 DerivedData，别再每次从头编 227 个 Swift 文件。
+      #
+      # 之前每次 push 都是「全新 runner + 空 DerivedData」= 全量编译，
+      # 这一个 job 就要 13–14 分钟，其中编译占绝大部分。
+      #
+      # key 里带 `github.sha` 是为了**每次都存**一份新缓存（命中率不重要），
+      # 真正起作用的是 `restore-keys` 前缀 —— 它按时间倒序取最近那份，
+      # 于是本次运行拿到的是「上一个提交编译到一半的状态」，
+      # Xcode 自己比时间戳做增量，只重编改过的模块。
+      #
+      # 路径必须固定（`$HOME/dd-sim`）而不是默认的 DerivedData：
+      # 默认目录名带工程路径哈希，没有 `-derivedDataPath` 就无法保证稳定。
+      - name: 缓存 DerivedData（增量编译）
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ github.workspace }}/dd-sim/Build
+            ${{ github.workspace }}/dd-sim/SourcePackages
+          key: ${{ runner.os }}-${{ runner.arch }}-dd-sim-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-dd-sim-
+
       - name: 生成 Xcode 工程
         working-directory: ios
         run: xcodegen generate
@@ -368,6 +397,7 @@ jobs:
             -scheme YuNian \
             -destination "platform=iOS Simulator,name=$DEVICE" \
             -configuration Debug \
+            -derivedDataPath "$YN_DD_SIM" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -392,6 +422,7 @@ jobs:
               -scheme YuNian \
               -destination "platform=iOS Simulator,name=$DEVICE" \
               -configuration Debug \
+              -derivedDataPath "$YN_DD_SIM" \
               CODE_SIGNING_ALLOWED=NO \
               CODE_SIGNING_REQUIRED=NO \
               CODE_SIGN_IDENTITY="" \
@@ -522,6 +553,18 @@ jobs:
           sudo cp -r /tmp/xg/xcodegen/bin /usr/local/
           /usr/local/bin/xcodegen --version
 
+      # 与模拟器 job 同理（第 287 轮）：Release archive 也是全量编译，
+      # 每次从零编一遍 Swift + 链接 Rust 静态库要 5 分钟。缓存后只增编改动模块。
+      - name: 缓存 DerivedData（增量 archive）
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ github.workspace }}/dd-device/Build
+            ${{ github.workspace }}/dd-device/SourcePackages
+          key: ${{ runner.os }}-${{ runner.arch }}-dd-device-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-dd-device-
+
       - name: 生成工程并 archive（设备架构，不签名）
         working-directory: ios
         run: |
@@ -541,6 +584,7 @@ jobs:
             -scheme YuNian \
             -configuration Release \
             -destination "generic/platform=iOS" \
+            -derivedDataPath "$YN_DD_DEVICE" \
             -archivePath "$RUNNER_TEMP/YuNian.xcarchive" \
             PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
             CODE_SIGNING_ALLOWED=NO \
