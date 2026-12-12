@@ -267,9 +267,11 @@ struct GroupSettingsView: View {
 
 /// 加成员：从**不在群里**的角色里多选。
 ///
-/// 与建群页同一套做法：用 `List(selection:)` 的原生多选 + `.tag`。
-/// 不用手绘 checkbox —— `Button` 放在 List 行里点击会被列表的选择机制截走，
-/// 表现是"点一下进了多选态但没选中"，按钮永远是灰的（建群页真机撞过）。
+/// 加成员的选择器。
+///
+/// 第 280 轮修：这里原来和建群页一样用 `List(selection:)` 的原生多选，
+/// 而它在非编辑模式下只有单选语义（点第二行替换第一行）。
+/// 现在改成自己维护 `Set` + `GroupMemberSelectRow` 逐行点击。
 private struct GroupMemberPickerView: View {
 
     let candidates: [CompanionRepository.Companion]
@@ -282,17 +284,14 @@ private struct GroupMemberPickerView: View {
 
     var body: some View {
         let c = YNTheme.palette(scheme)
-        return List(selection: $selected) {
+        return List {
             Section {
                 ForEach(candidates) { companion in
-                    HStack(spacing: 12) {
-                        CompanionAvatar(avatarURL: companion.avatarUrl,
-                                        name: companion.name, size: 30)
-                        Text(companion.name)
-                            .foregroundStyle(c.textPrimary)
-                        Spacer(minLength: 0)
-                    }
-                    .tag(companion.id)
+                    GroupMemberSelectRow(
+                        companion: companion,
+                        isSelected: selected.contains(companion.id),
+                        onToggle: { toggle(companion.id) }
+                    )
                 }
             } header: {
                 HStack {
@@ -325,6 +324,15 @@ private struct GroupMemberPickerView: View {
                 }
                 .disabled(selected.isEmpty)
             }
+        }
+    }
+
+    /// 切换选中。与建群页同一套语义（见 `GroupMemberSelectRow`）。
+    private func toggle(_ id: Int64) {
+        if selected.contains(id) {
+            selected.remove(id)
+        } else {
+            selected.insert(id)
         }
     }
 }

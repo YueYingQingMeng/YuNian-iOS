@@ -203,30 +203,24 @@ struct GroupCreatorView: View {
 
     var body: some View {
         let c = YNTheme.palette(scheme)
-        return List(selection: $selected) {
+        return List {
             Section {
                 TextField("群名（可留空）", text: $name)
             } footer: {
                 Text("留空会自动叫「未命名群聊」。")
             }
 
-            // ⚠️ 用 List 的**原生多选**（`List(selection:)` + `.tag`），
-            // 不要自己用 Button + 手绘 checkbox。
-            //
-            // 真机上撞过：`Button` 放在 List 行里，点击会被 List 自己的
-            // 选择机制截走 —— 表现是"点一下进了多选态，但没选中"，
-            // 按钮永远是灰的，用户完全没法建群。
+            // ⚠️ 第 280 轮修：这里原来用 `List(selection:)` 的原生多选，
+            // 而它在**非编辑模式**下只有单选语义 —— 点第二行替换第一行，
+            // `Set` 永远只有 1 个，于是「已选 1」、`创建` 恒灰、**建不了群**。
+            // 现在改成自己维护 `Set` + 逐行点击（见 `GroupMemberSelectRow`）。
             Section {
                 ForEach(companions) { companion in
-                    HStack(spacing: 12) {
-                        CompanionAvatar(avatarURL: companion.avatarUrl,
-                                        name: companion.name, size: 30)
-                        Text(companion.name)
-                            .foregroundStyle(c.textPrimary)
-                        Spacer(minLength: 0)
-                    }
-                    // `.tag` 是原生多选的锚点 —— 少了它选不上。
-                    .tag(companion.id)
+                    GroupMemberSelectRow(
+                        companion: companion,
+                        isSelected: selected.contains(companion.id),
+                        onToggle: { toggle(companion.id) }
+                    )
                 }
             } header: {
                 HStack {
@@ -254,6 +248,15 @@ struct GroupCreatorView: View {
                 Button("创建") { create() }
                     .disabled(selected.count < GroupMembership.minimum)
             }
+        }
+    }
+
+    /// 切换选中。**只在这里改 `Set`** —— 建群与加成员共用同一套语义。
+    private func toggle(_ id: Int64) {
+        if selected.contains(id) {
+            selected.remove(id)
+        } else {
+            selected.insert(id)
         }
     }
 

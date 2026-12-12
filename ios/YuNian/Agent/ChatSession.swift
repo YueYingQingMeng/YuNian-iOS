@@ -316,31 +316,6 @@ final class ChatSession: ObservableObject {
             ?? FileManager.default.temporaryDirectory.appendingPathComponent(link)
     }
 
-    private func saveAttachment(_ attachment: MessageAttachment) -> (fileName: String, url: URL)? {
-        let ext = attachment.fileExtension
-        let name = "img_\(Int(Date().timeIntervalSince1970 * 1000))_\(UUID().uuidString.prefix(6)).\(ext)"
-        guard let dir = try? AppPaths.attachmentsDirectory() else { return nil }
-        let target = dir.appendingPathComponent(name)
-
-        do {
-            if let data = attachment.data {
-                try data.write(to: target, options: .atomic)
-            } else if let url = attachment.url {
-                // 视频：拷文件而不是读进内存（几十 MB 不该过一次 RAM）
-                if FileManager.default.fileExists(atPath: target.path) {
-                    try FileManager.default.removeItem(at: target)
-                }
-                try FileManager.default.copyItem(at: url, to: target)
-            } else {
-                return nil
-            }
-            return (name, target)
-        } catch {
-            log.error("附件落盘失败：\(error.localizedDescription, privacy: .public)")
-            return nil
-        }
-    }
-
     /// 发送一条文本（可附带一张图片）。
     ///
     /// - Parameter attachment: 要随消息发出的图片（第 244 轮，BACKLOG D2 的上一环）。
@@ -412,7 +387,7 @@ final class ChatSession: ObservableObject {
         // 重试/重新生成时消息已经在内存里，附件也早已落过盘 ——
         // 再存一份只会多出一个永不引用的孤儿文件。
         let savedAttachment = (insertUserMessage || appendUserMessage)
-            ? attachment.flatMap { saveAttachment($0) } : nil
+            ? attachment.flatMap { AttachmentStore.save($0) } : nil
         let attachmentFileName = savedAttachment?.fileName
         var persistedUserMessageId: Int64?
         if insertUserMessage, let repo = messageRepository(for: environment) {
@@ -1288,10 +1263,11 @@ final class ChatSession: ObservableObject {
                 arguments: [Int64(Date().timeIntervalSince1970 * 1000), entryId])
         }
 
-        messages.append(Message(role: .user, text: "[\(entryId)]", isSticker: true))
+        let stickerText = MessageProtocol.stickerContent(entryId: entryId)
+        messages.append(Message(role: .user, text: stickerText, isSticker: true))
         // 用户发的表情同样要落库（第 204 轮）—— 否则重启后自己发的那张也消失。
         if let storedId = persistProtocolMessage(
-            text: "[\(entryId)]", isFromUser: true, environment: environment
+            text: stickerText, isFromUser: true, environment: environment
         ) {
             messages[messages.count - 1].storedId = storedId
         }
@@ -1496,7 +1472,11 @@ final class ChatSession: ObservableObject {
     static let textType = "TEXT"
 
     /// 图片消息的类型串（同 `textType` 的契约）。
-    static let imageType = "IMAGE"
+    ///
+    /// 真值在 `MessageProtocol.imageType`：群聊的形态判定是 nonisolated 纯函数，
+    /// 读不到 `@MainActor` 的这个类型。两边各写一个 `"IMAGE"` 迟早分叉，
+    /// 所以这里只留一个转发。
+    static let imageType = MessageProtocol.imageType
 
     /// 语音消息（第 253 轮）。与 Android 的 `type=AUDIO` 对应。
     static let audioType = "AUDIO"
@@ -1513,9 +1493,11 @@ final class ChatSession: ObservableObject {
     /// 是全仓统一约定（Android 的 Sticker 同样是 TEXT 投影，靠正文判定）。
     /// 这不与 live 路径「不要靠文本反推」的告诫冲突 ——
     /// 那条说的是建模时有条件就该带显式字段；重载路径没有别的持久信号。
+    ///
+    /// 解析规则本身在 `MessageProtocol`：群聊渲染要用同一条，
+    /// 各写一份迟早出现「同一条消息在单聊是表情、在群里是文字」。
     private static func stickerId(fromContent content: String) -> Int64? {
-        guard content.hasPrefix("["), content.hasSuffix("]"), content.count > 2 else { return nil }
-        return Int64(content.dropFirst().dropLast())
+        MessageProtocol.stickerEntryId(from: content)
     }
 
     /// 本轮开始时刻 —— 用于 REASONING 行的 `durationMs`。

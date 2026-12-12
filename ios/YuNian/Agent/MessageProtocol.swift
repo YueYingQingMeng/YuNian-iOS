@@ -1,0 +1,48 @@
+import Foundation
+
+/// 消息正文里的「协议写法」—— 不是给人读的文字，而是给程序读的约定。
+///
+/// # 为什么要单独抽出来
+///
+/// 表情在全仓的约定是**普通 TEXT 消息、正文 `[<entryId>]`**
+/// （见 `ChatSession.persistProtocolMessage`，Android 侧同一约定）。
+/// 这个约定现在有两个消费方：
+///
+/// 1. 单聊重载：`ChatSession.loadHistory` 由正文反推 `isSticker`；
+/// 2. 群聊渲染：群里一条 `[12]` 也要显示成表情，而不是字面的方括号数字。
+///
+/// 两个消费方各写一份解析，迟早分叉 —— 一边认 `[12]`、另一边顺手认了
+/// `[12 ]`，同一条消息在单聊是表情、在群里变成文字，而且**不报错**。
+/// 所以规则只留这一份，两边都调它。
+enum MessageProtocol {
+
+    /// 正文形如 `[123]`（纯数字）时返回 id，否则 nil。
+    ///
+    /// 判据刻意窄：必须整段只有一个方括号数字。
+    /// 放宽成「包含 `[数字]`」会把用户真写的「我买了[2]个」误判成表情。
+    static func stickerEntryId(from content: String) -> Int64? {
+        guard content.hasPrefix("["), content.hasSuffix("]"), content.count > 2 else { return nil }
+        return Int64(content.dropFirst().dropLast())
+    }
+
+    /// 表情要落库的正文。
+    static func stickerContent(entryId: Int64) -> String { "[\(entryId)]" }
+
+    /// 图片消息的 `messages.type`。与 Android `MessageType.IMAGE.serialName` 一致。
+    ///
+    /// 定义放在这里（而不是继续只在 `ChatSession` 里）：群聊的形态判定
+    /// 是 nonisolated 的纯函数，碰不到 `@MainActor` 的 `ChatSession` 静态成员。
+    static let imageType = "IMAGE"
+
+    /// 图片消息在**没有配文**时的替代文字。
+    ///
+    /// 用于两处：群聊气泡（图文件丢了也不能留一个空气泡）、
+    /// 以及会话列表预览里那种只剩文字的位置。
+    static let imageFallbackText = "[图片]"
+
+    /// 图片消息能显示的文字：有配文用配文，没有用占位。
+    static func imageText(caption: String) -> String {
+        let trimmed = caption.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? imageFallbackText : trimmed
+    }
+}

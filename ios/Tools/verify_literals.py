@@ -603,11 +603,31 @@ def main() -> int:
     )
     # 同类错的第二处：文本 / 图片消息的类型串也必须是大写枚举名
     #（Android 的 fromMessageType(value) = value.name）
+    #
+    # ⚠️ 第 280 轮：图片类型串的真值挪到 `MessageProtocol.imageType` ——
+    # 群聊的形态判定（`GroupBubble.classify`）是 nonisolated 纯函数，
+    # 读不到 `@MainActor` 的 `ChatSession` 静态成员。契约不变，但**升级成
+    # 「Swift 里只能有一处字面量」**：两边各写一个 "IMAGE" 迟早分叉，
+    # 而分叉的症状是「群里的图不显示、单聊正常」这种只在一条路径上出现的问题。
+    protocol_src = read(SWIFT_DIR / "Agent/MessageProtocol.swift")
+    image_literal_sites = (
+        session_src.count('static let imageType = "IMAGE"')
+        + protocol_src.count('static let imageType = "IMAGE"')
+    )
     report.check(
         'iOS 的文本 / 图片类型串是大写 "TEXT" / "IMAGE"',
         'static let textType = "TEXT"' in session_src
-        and 'static let imageType = "IMAGE"' in session_src,
+        and (
+            'static let imageType = "IMAGE"' in session_src
+            or ('static let imageType = "IMAGE"' in protocol_src
+                and 'static let imageType = MessageProtocol.imageType' in session_src)
+        ),
         "小写只属于 @SerialName（备份 JSON），不是 Room 落库的值",
+    )
+    report.check(
+        "图片类型串的字面量只有一处（其余都是转发）",
+        image_literal_sites == 1,
+        f"实际 {image_literal_sites} 处；两处各自维护的值会在某次改动后分叉",
     )
     report.check(
         "iOS 里不再有 type 的小写字面量写入",
