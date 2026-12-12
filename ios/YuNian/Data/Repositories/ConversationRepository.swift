@@ -421,6 +421,79 @@ struct ConversationRepository {
     }
     // MARK: - 群聊（第 276 轮）
 
+    /// 群列表行要的「这群最近说了什么」。
+    ///
+    /// 第 281 轮：群列表行照会话列表改成两层层级（上排 群名 + 时间、
+    /// 下排 预览 + 成员数），而 `groupRows()` 只给群名与人数 ——
+    /// 预览、时间、条数都得去 `messages` 里取。
+    ///
+    /// 刻意**另开一个方法**而不是给 `GroupRow` 加字段：`groupRows()` 是
+    /// 建群/改群/解散「写后复核」与多组测试依赖的「群静态资料」，
+    /// JOIN 进去会把它变成另一回事。
+    struct GroupSummary: Equatable {
+        /// 可见消息条数（口径与会话列表逐字一致：排除 REASONING / TOOL_ACTIVITY）。
+        var messageCount: Int
+        var lastMessageAt: Int64?
+        var lastFromUser: Bool
+        /// 群聊最后一条是谁说的（单聊恒 0）。
+        var lastSenderId: Int64
+        /// 已按类型与表情协议翻成可读文字的预览。
+        var preview: String
+    }
+
+    /// 每个群会话的最后一条可见消息 + 条数。
+    ///
+    /// 口径照抄 `rows()`：最后一条用 `ROW_NUMBER() … ORDER BY timestamp DESC, id DESC`，
+    /// 条数与它**逐字一致**地排除 `REASONING` / `TOOL_ACTIVITY` ——
+    /// 三个口径不一致，用户会看到"共 12 条"却只数得出 9 条。
+    func groupSummaries() throws -> [Int64: GroupSummary] {
+        try database.pool.read { db in
+            let rows = try GRDB.Row.fetchAll(db, sql: """
+                SELECT
+                    last.conversationId AS groupId,
+                    last.content        AS lastContent,
+                    last.msgType        AS lastType,
+                    last.ts             AS lastTs,
+                    last.fromUser       AS lastFromUser,
+                    last.senderId       AS lastSenderId,
+                    cnt.n               AS messageCount
+                FROM (
+                    SELECT m.conversationId, m.timestamp AS ts, m.isFromUser AS fromUser,
+                           m.senderId AS senderId, b.content AS content, m.type AS msgType,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY m.conversationId
+                               ORDER BY m.timestamp DESC, m.id DESC
+                           ) AS rn
+                    FROM messages m
+                    LEFT JOIN message_bodies b ON b.messageId = m.id
+                    WHERE m.conversationType = 'group'
+                      AND UPPER(m.type) NOT IN ('REASONING', 'TOOL_ACTIVITY')
+                ) last
+                LEFT JOIN (
+                    SELECT m.conversationId AS conversationId, COUNT(*) AS n
+                    FROM messages m
+                    WHERE m.conversationType = 'group'
+                      AND UPPER(m.type) NOT IN ('REASONING', 'TOOL_ACTIVITY')
+                    GROUP BY m.conversationId
+                ) cnt ON cnt.conversationId = last.conversationId
+                WHERE last.rn = 1
+                """)
+            var result: [Int64: GroupSummary] = [:]
+            for r in rows {
+                let groupId = r["groupId"] as Int64? ?? 0
+                result[groupId] = GroupSummary(
+                    messageCount: r["messageCount"] as Int? ?? 0,
+                    lastMessageAt: r["lastTs"] as Int64?,
+                    lastFromUser: (r["lastFromUser"] as Int? ?? 0) != 0,
+                    lastSenderId: r["lastSenderId"] as Int64? ?? 0,
+                    preview: MessageProtocol.previewText(type: r["lastType"] as String?,
+                                                        content: r["lastContent"] as String?)
+                )
+            }
+            return result
+        }
+    }
+
     /// 建一个群。`companionIds` 至少 2 个才算群。
     ///
     /// 返回新群的 id。表结构来自 Android（`chat_groups` 与 Room 共用），

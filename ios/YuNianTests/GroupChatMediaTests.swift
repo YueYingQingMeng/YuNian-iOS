@@ -95,6 +95,77 @@ final class GroupChatMediaTests: XCTestCase {
         XCTAssertEqual(GroupBubble.classify(row(content: "  \n ")), .text(GroupBubble.emptyTextFallback))
     }
 
+    // MARK: - 列表预览
+
+    /// 非文本消息的正文是空串 —— 预览必须按类型给标签，否则整行是空白。
+    func testPreviewTextByType() {
+        XCTAssertEqual(MessageProtocol.previewText(type: "IMAGE", content: ""), "[图片]")
+        XCTAssertEqual(MessageProtocol.previewText(type: "audio", content: ""), "[语音]")
+        XCTAssertEqual(MessageProtocol.previewText(type: "VIDEO", content: ""), "[视频]")
+        XCTAssertEqual(MessageProtocol.previewText(type: "TEXT", content: "晚上好"), "晚上好")
+        XCTAssertEqual(MessageProtocol.previewText(type: nil, content: nil),
+                       "还没有聊天记录，开始聊天吧")
+    }
+
+    /// 表情的 `type` 是 `TEXT`，只能靠正文协议认出来。
+    func testPreviewTextRecognizesStickerProtocol() {
+        XCTAssertEqual(MessageProtocol.previewText(type: "TEXT", content: "[7]"), "[表情]")
+        XCTAssertEqual(MessageProtocol.previewText(type: "STICKER", content: ""), "[表情]")
+        XCTAssertEqual(MessageProtocol.previewText(type: "TEXT", content: "我买了[2]个"), "我买了[2]个",
+                       "句中的方括号不是表情")
+    }
+
+    // MARK: - 群摘要
+
+    private func makeDatabase() throws -> (YuNianDatabase, URL) {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("groupmedia_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return (try YuNianDatabase(databaseURL: dir.appendingPathComponent("yunian_database")), dir)
+    }
+
+    /// 群列表行要的摘要：最后一条**可见**消息 + 条数，口径与会话列表逐字一致。
+    func testGroupSummaryTakesLatestVisibleMessage() throws {
+        let (database, dir) = try makeDatabase()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let repo = ConversationRepository(database: database)
+        let messages = MessageRepository(database: database)
+        let groupId = try repo.createGroup(name: "测试群", companionIds: [1, 2])
+
+        try messages.insert(conversationId: groupId, conversationType: .group,
+                            isFromUser: true, senderId: 0, type: "TEXT",
+                            content: "第一句", searchContent: "第一句", timestamp: 1_000)
+        // 思考过程比最后一句还新 —— 不能被当成"最后一条"。
+        try messages.insert(conversationId: groupId, conversationType: .group,
+                            isFromUser: false, senderId: 2, type: "REASONING",
+                            content: "内心戏", searchContent: "", timestamp: 4_000)
+        try messages.insert(conversationId: groupId, conversationType: .group,
+                            isFromUser: false, senderId: 2, type: "TEXT",
+                            content: "回应", searchContent: "回应", timestamp: 3_000)
+
+        let summary = try XCTUnwrap(repo.groupSummaries()[groupId])
+        XCTAssertEqual(summary.messageCount, 2, "REASONING 不计入可见条数")
+        XCTAssertEqual(summary.lastMessageAt, 3_000)
+        XCTAssertEqual(summary.lastSenderId, 2, "群里最后一句是谁说的要能读出来")
+        XCTAssertFalse(summary.lastFromUser)
+        XCTAssertEqual(summary.preview, "回应")
+    }
+
+    /// 单聊消息不能混进群摘要 —— 群会话按 `conversationType = 'group'` 过滤。
+    func testGroupSummaryIgnoresChatMessages() throws {
+        let (database, dir) = try makeDatabase()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let repo = ConversationRepository(database: database)
+        let messages = MessageRepository(database: database)
+        let groupId = try repo.createGroup(name: "测试群", companionIds: [1, 2])
+
+        try messages.insert(conversationId: groupId, conversationType: .chat,
+                            isFromUser: true, senderId: 0, type: "TEXT",
+                            content: "私聊", searchContent: "私聊", timestamp: 9_000)
+
+        XCTAssertNil(try repo.groupSummaries()[groupId])
+    }
+
     // MARK: - 附件落盘
 
     /// 落盘必须留下文件、扩展名对得上、名字带 `img_` 前缀（历史清理按它认）。

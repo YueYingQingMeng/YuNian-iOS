@@ -19,6 +19,11 @@ struct GroupListView: View {
     @Environment(\.colorScheme) private var scheme
 
     @State private var groups: [ConversationRepository.GroupRow] = []
+    /// 每个群最近说了什么（最后一条 + 条数）。
+    ///
+    /// 第 281 轮：行改成与会话列表一致的两层层级（上排 群名 + 时间、
+    /// 下排 预览 + 成员数）。`groupRows()` 只给静态资料，预览要单独查。
+    @State private var summaries: [Int64: ConversationRepository.GroupSummary] = [:]
     @State private var companions: [CompanionRepository.Companion] = []
     @State private var showCreator = false
     @State private var notice: String?
@@ -51,22 +56,7 @@ struct GroupListView: View {
                         NavigationLink {
                             GroupChatView(groupId: group.groupId)
                         } label: {
-                            HStack(spacing: YNTheme.Space.md) {
-                                // 群头像：用第一个成员的首字（与角色头像同一套渲染）。
-                                CompanionAvatar(avatarURL: group.avatarUrl,
-                                                name: group.name, size: 44)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(group.name)
-                                        .font(.body.weight(.medium))
-                                        .foregroundStyle(c.textPrimary)
-                                        .lineLimit(1)
-                                    Text(group.memberLine)
-                                        .font(.subheadline)
-                                        .foregroundStyle(c.textSecondary)
-                                }
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.vertical, 3)
+                            groupRow(group, c)
                         }
                         .swipeActions(edge: .trailing) {
                             Button(role: .destructive) {
@@ -122,6 +112,78 @@ struct GroupListView: View {
         .onAppear(perform: reload)
     }
 
+    // MARK: - 行
+
+    /// 群行：照 Aru / 会话列表的**两层层级** —— 上排「群名 + 时间」、
+    /// 下排「预览 + 成员数」。头像保留（那是身份，不是层级）。
+    ///
+    /// 下排右侧放的是**成员数**而不是消息条数：群的身份是"几个人"，
+    /// 会话列表那种"共 N 条"在群里会被成员数挤掉，两边都写反而都读不清。
+    private func groupRow(_ group: ConversationRepository.GroupRow,
+                          _ c: YNTheme.Palette) -> some View {
+        let summary = summaries[group.groupId]
+        return HStack(alignment: .top, spacing: YNTheme.Space.md) {
+            // 群头像：与角色头像同一套渲染（首字兜底）。
+            YNAvatarHalo(avatarURL: group.avatarUrl, name: group.name, size: 48)
+
+            VStack(alignment: .leading, spacing: 4) {
+                // ── 上排：群名 ······ 时间 ──
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(group.name)
+                        .font(.body)
+                        .foregroundStyle(c.textPrimary)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 8)
+
+                    if let timestamp = summary?.lastMessageAt {
+                        Text(ListTimeFormat.string(milliseconds: timestamp))
+                            .font(.footnote)
+                            .foregroundStyle(c.textTertiary)
+                            .monospacedDigit()
+                            // 时间不能被群名挤没：让群名先截断
+                            .layoutPriority(1)
+                    }
+                }
+
+                // ── 下排：预览 ······ 成员数 ──
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(previewLine(group, summary))
+                        .font(.subheadline)
+                        .foregroundStyle(c.textSecondary)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 8)
+
+                    Text(group.memberLine)
+                        .font(.caption2)
+                        .foregroundStyle(c.textTertiary)
+                        .monospacedDigit()
+                        .layoutPriority(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(group.name)，\(group.memberLine)，\(previewLine(group, summary))")
+    }
+
+    /// 预览前面带"谁说的"—— 群里不写名字就分不出这句是谁的。
+    private func previewLine(_ group: ConversationRepository.GroupRow,
+                             _ summary: ConversationRepository.GroupSummary?) -> String {
+        guard let summary else { return "还没有聊天记录，开始聊天吧" }
+        if summary.lastFromUser { return "我：\(summary.preview)" }
+        guard summary.lastSenderId != 0,
+              let sender = companions.first(where: { $0.id == summary.lastSenderId }) else {
+            // 成员被删掉 / 老数据 senderId 是 0：宁可只显示内容，
+            // 也不要凭空造一个名字。
+            return summary.preview
+        }
+        return "\(sender.name)：\(summary.preview)"
+    }
+
     // MARK: - 动作
 
     private func reload() {
@@ -133,7 +195,10 @@ struct GroupListView: View {
             return
         }
         do {
-            groups = try ConversationRepository(database: database).groupRows()
+            let repository = ConversationRepository(database: database)
+            groups = try repository.groupRows()
+            // 摘要读失败不影响列表本身：群还在，只是这一行暂时没有预览。
+            summaries = (try? repository.groupSummaries()) ?? [:]
         } catch {
             notice = "读取群聊失败：\(error.localizedDescription)"
         }

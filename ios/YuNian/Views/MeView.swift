@@ -3,62 +3,6 @@ import UIKit
 import Security
 import os
 
-/// 设置行：图标 + 标题 + **一句人话解释** + 右侧状态徽标。
-///
-/// ## 为什么要有副标题和徽标
-/// 竞品（Aru）的设置页是同一结构：每一项都有一句
-/// "这是什么"的说明，右侧徽标告诉你"现在什么状态"。
-///
-/// 只有标题的列表，用户必须**一项项点进去才知道是什么** ——
-/// 而设置页恰恰是他最不想乱点的地方（怕改坏）。
-struct YNSettingsRow: View {
-
-    let icon: String
-    let title: String
-    let subtitle: String
-    var badge: String?
-    var badgeTint: Color?
-
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        let c = YNTheme.palette(scheme)
-        HStack(spacing: YNTheme.Space.md) {
-            Image(systemName: icon)
-                .font(.body)
-                .foregroundStyle(c.accent)
-                .frame(width: 34, height: 34)
-                .background(c.accent.opacity(0.14),
-                            in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .foregroundStyle(c.textPrimary)
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(c.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: YNTheme.Space.sm)
-
-            if let badge {
-                // 设置行的徽标：系统用「次要文字色 + 无底」或「小圆角淡底」，
-                // 不用胶囊（胶囊留给真正的按钮）。
-                Text(badge)
-                    .font(.footnote)
-                    .foregroundStyle(c.textSecondary)
-                    .monospacedDigit()
-            }
-        }
-        .padding(.vertical, 2)
-        // 合并成一个可点元素：否则 VoiceOver 会读成三个互不相关的片段
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(title)。\(subtitle)\(badge.map { "，\($0)" } ?? "")")
-    }
-}
-
 /// 我 —— 设置与个人信息。
 ///
 /// ## 为什么它排在聊天页之后、却是第一个被填实的页面

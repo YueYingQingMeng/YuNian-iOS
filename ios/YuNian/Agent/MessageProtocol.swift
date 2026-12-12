@@ -45,4 +45,25 @@ enum MessageProtocol {
         let trimmed = caption.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? imageFallbackText : trimmed
     }
+
+    /// 列表预览文字（会话列表与群列表共用）。
+    ///
+    /// 非文本消息的 `content` 是空串（内容在 `linkString` 里），
+    /// 直接显示会让整行看起来"没有内容"。这里按类型给标签，
+    /// 与系统「信息」的「[照片]」「[语音]」一致。
+    ///
+    /// 表情是**唯一靠正文识别的**：`type` 是 `TEXT`、正文是 `[12]`，
+    /// 所以要在 default 分支里再判一次协议 —— 会话列表的历史行同理。
+    static func previewText(type: String?, content: String?) -> String {
+        switch (type ?? "TEXT").uppercased() {
+        case "IMAGE": return "[图片]"
+        case "VIDEO": return "[视频]"
+        case "AUDIO": return "[语音]"
+        case "STICKER": return "[表情]"
+        default: break
+        }
+        let text = content ?? ""
+        if stickerEntryId(from: text) != nil { return "[表情]" }
+        return text.isEmpty ? "还没有聊天记录，开始聊天吧" : text
+    }
 }

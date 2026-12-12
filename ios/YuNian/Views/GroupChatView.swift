@@ -76,20 +76,38 @@ struct GroupChatView: View {
             }
         }
         .background(YNCanvas())
-        .navigationTitle(groupName.isEmpty ? "群聊" : groupName)
+        // 顶栏照 Aru 聊天页的解剖：**主标题 + 一行副标题**（单聊同一套），
+        // 右上只有一个 `…` 菜单，不再把「群设置」摆成一个常驻图标 ——
+        // 低频入口藏在菜单里，聊天页顶栏留给"这一群是谁"。
         .navigationBarTitleDisplayMode(.inline)
-        .tint(c.accent)
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                VStack(spacing: 1) {
+                    Text(groupName.isEmpty ? "群聊" : groupName)
+                        .font(.headline)
+                        .foregroundStyle(c.textPrimary)
+                        .lineLimit(1)
+                    Text(members.isEmpty ? "成员缺失" : "\(members.count) 位成员")
+                        .font(.caption2)
+                        .foregroundStyle(c.textSecondary)
+                }
+                .accessibilityElement(children: .combine)
+            }
             ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    showSettings = true
+                Menu {
+                    Button {
+                        showSettings = true
+                    } label: {
+                        Label("群设置", systemImage: "person.3")
+                    }
                 } label: {
-                    Image(systemName: "person.3")
+                    Image(systemName: "ellipsis")
                 }
                 .disabled(groupMissing)
-                .accessibilityLabel("群设置")
+                .accessibilityLabel("更多")
             }
         }
+        .tint(c.accent)
         .navigationDestination(isPresented: $showSettings) {
             GroupSettingsView(groupId: groupId,
                               onChange: reload,
@@ -281,37 +299,38 @@ struct GroupChatView: View {
                     .foregroundStyle(c.textTertiary)
                     .padding(.top, 6)
             }
-            HStack(spacing: 8) {
-                // 表情与相册都是**入口**，不是状态：点完立刻弹选择器。
-                // 与单聊一样不给「已选待发送」的中间态 —— 群聊输入栏没那么宽，
-                // 也没有"配文再发"的场景（单聊的配文是为图片理解服务的）。
-                Button {
-                    showStickerPicker = true
+            // 输入栏照 Aru：**一条通栏胶囊**，里面依次是 `+`（附件入口）、
+            // 占位文字、发送。原来是「两个图标 + 一个带底的输入框 + 发送」，
+            // 视觉上是四个零件；Aru 是"一根条"，附件与发送都长在条里。
+            //
+            // 表情与图片收进 `+` 的菜单而不是各占一个常驻图标：
+            // 它们是低频入口，而这条的宽度在窄屏上要留给文字。
+            HStack(spacing: 6) {
+                Menu {
+                    Button {
+                        showStickerPicker = true
+                    } label: {
+                        Label("表情", systemImage: "face.smiling")
+                    }
+                    Button {
+                        showPhotoPicker = true
+                    } label: {
+                        Label("图片", systemImage: "photo.on.rectangle")
+                    }
                 } label: {
-                    Image(systemName: "face.smiling")
-                        .font(.title3)
+                    Image(systemName: "plus")
+                        .font(.body.weight(.medium))
                         .foregroundStyle(mediaEnabled ? c.textSecondary : c.textTertiary)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Circle())
                 }
                 .disabled(!mediaEnabled)
-                .accessibilityLabel("发表情")
-
-                Button {
-                    showPhotoPicker = true
-                } label: {
-                    Image(systemName: "photo.on.rectangle")
-                        .font(.title3)
-                        .foregroundStyle(mediaEnabled ? c.textSecondary : c.textTertiary)
-                }
-                .disabled(!mediaEnabled)
-                .accessibilityLabel("发图片")
+                .accessibilityLabel("附件")
 
                 TextField("说点什么…", text: $draft, axis: .vertical)
                     .lineLimit(1...5)
                     .textFieldStyle(.plain)
-                    .padding(.horizontal, 14)
                     .padding(.vertical, 9)
-                    .background(c.surface,
-                                in: RoundedRectangle(cornerRadius: 18, style: .continuous))
 
                 Button {
                     send()
@@ -323,6 +342,9 @@ struct GroupChatView: View {
                 .disabled(!canSend)
                 .accessibilityLabel("发送")
             }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(c.surface, in: Capsule())
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
         }

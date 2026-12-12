@@ -47,13 +47,25 @@ struct GroupSettingsView: View {
     var body: some View {
         let c = YNTheme.palette(scheme)
         return List {
+            // Aru 二级页的骨架：**副标题 + 大标题**。副标题说"这是哪儿的设置"，
+            // 大标题是这一页的名字。原来只有导航栏里一个 inline 的「群设置」，
+            // 页面上方没有层级，读起来像一张功能清单。
+            YNPageHeader(kicker: "群聊",
+                         title: savedName.isEmpty ? "未命名群聊" : savedName,
+                         subtitle: "\(memberIds.count) 位成员 · 发言顺序每轮轮转")
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+
             Section {
                 TextField("群名（可留空）", text: $name)
                     .textInputAutocapitalization(.never)
                     .submitLabel(.done)
                     .onSubmit(saveNameIfNeeded)
+            } header: {
+                Text("群资料")
             } footer: {
-                Text("留空会存成「未命名群聊」。")
+                Text("留空会存成「未命名群聊」。回车或离开这一页时保存。")
             }
 
             Section {
@@ -62,8 +74,8 @@ struct GroupSettingsView: View {
                         .font(.subheadline)
                         .foregroundStyle(c.textSecondary)
                 }
-                ForEach(memberIds, id: \.self) { id in
-                    memberRow(id, c)
+                ForEach(Array(memberIds.enumerated()), id: \.element) { index, id in
+                    memberRow(id, position: index + 1)
                 }
             } header: {
                 HStack {
@@ -83,23 +95,30 @@ struct GroupSettingsView: View {
                 Button {
                     showPicker = true
                 } label: {
-                    Label("添加成员", systemImage: "person.badge.plus")
+                    YNSettingsRow(icon: "person.badge.plus",
+                                  title: "添加成员",
+                                  subtitle: availableCompanions.isEmpty
+                                      ? "所有角色都已经在群里了"
+                                      : "还有 \(availableCompanions.count) 位角色可以加进来",
+                                  badge: availableCompanions.isEmpty
+                                      ? nil : "\(availableCompanions.count)")
                 }
                 .disabled(availableCompanions.isEmpty)
-            } footer: {
-                if availableCompanions.isEmpty {
-                    Text("所有角色都已经在群里了。")
-                }
+            } header: {
+                Text("更多")
             }
 
             Section {
-                Button(role: .destructive) {
+                Button {
                     confirmDissolve = true
                 } label: {
-                    Label("解散群聊", systemImage: "trash")
+                    YNSettingsRow(icon: "trash",
+                                  title: "解散群聊",
+                                  subtitle: "群和里面的全部消息都会删除，成员角色本身不受影响",
+                                  iconTint: c.danger)
                 }
-            } footer: {
-                Text("群和里面的全部消息都会删除，成员角色本身不受影响。")
+            } header: {
+                Text("危险操作")
             }
 
             if let notice {
@@ -146,27 +165,29 @@ struct GroupSettingsView: View {
 
     // MARK: - 行
 
-    private func memberRow(_ id: Int64, _ c: YNTheme.Palette) -> some View {
-        HStack(spacing: 12) {
-            // 找不到角色时不装正常：显示「已删除的角色」而不是空白行。
-            CompanionAvatar(avatarURL: companion(id)?.avatarUrl,
-                            name: companion(id)?.name ?? "已删除的角色",
-                            size: 34)
-            Text(companion(id)?.name ?? "已删除的角色")
-                .foregroundStyle(companion(id) == nil ? c.textTertiary : c.textPrimary)
-            Spacer(minLength: 0)
-        }
-        .swipeActions(edge: .trailing) {
-            // 到下限就**不出现**这个按钮，而不是出现一个灰的 ——
-            // 灰按钮在手势里没有提示，看着像 bug。
-            if GroupMembership.canRemove(from: memberIds) {
-                Button(role: .destructive) {
-                    removeMember(id)
-                } label: {
-                    Label("移出", systemImage: "person.badge.minus")
+    private func memberRow(_ id: Int64, position: Int) -> some View {
+        let found = companion(id)
+        return YNAvatarRow(avatarURL: found?.avatarUrl,
+                           // 找不到角色时不装正常：显示「已删除的角色」而不是空白行。
+                           name: found?.name ?? "已删除的角色",
+                           // 副标题写"这一轮他排第几"—— 发言顺序是群聊里
+                           // 用户真正会关心、却最难从别处看出来的信息。
+                           subtitle: found == nil
+                               ? "这个角色已经不在通讯录里了"
+                               : "第 \(position) 位发言（每轮轮转）",
+                           badge: found == nil ? nil : "\(position)",
+                           isMissing: found == nil)
+            .swipeActions(edge: .trailing) {
+                // 到下限就**不出现**这个按钮，而不是出现一个灰的 ——
+                // 灰按钮在手势里没有提示，看着像 bug。
+                if GroupMembership.canRemove(from: memberIds) {
+                    Button(role: .destructive) {
+                        removeMember(id)
+                    } label: {
+                        Label("移出", systemImage: "person.badge.minus")
+                    }
                 }
             }
-        }
     }
 
     // MARK: - 数据

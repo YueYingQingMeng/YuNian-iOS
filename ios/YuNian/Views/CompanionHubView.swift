@@ -29,6 +29,12 @@ struct CompanionHubView: View {
 
     @State private var companion: CompanionRepository.Companion?
     @State private var stats = CompanionHubStats()
+    /// 这个角色的主动留言规则（第 281 轮）。
+    ///
+    /// Aru 的协作者详情页有「主动」这一行，副标题直接写规则状态。
+    /// 予念此前只在「我 → 角色主动留言」里按角色列了一遍 ——
+    /// 从角色页看不到"它会不会主动找我说话"，得跳到另一个入口去查。
+    @State private var proactiveRule: ProactiveAutomation.Rule?
     @State private var loadError: String?
     @State private var showChat = false
 
@@ -173,6 +179,22 @@ struct CompanionHubView: View {
                               title: "朗读音色",
                               subtitle: stats.voiceSubtitle)
             }
+
+            // 第 281 轮：补 Aru 协作者页的「主动」行。副标题写规则本身，
+            // 不点进去就知道"它几点会找我说话、聊什么"。
+            NavigationLink {
+                // `rows` 的参数 `companion` 是非可选的（调用前已经判过存在）。
+                ProactiveRuleEditorView(
+                    companion: companion,
+                    rule: proactiveRule
+                        ?? ProactiveAutomation.Rule(companionId: companion.id),
+                    onChange: { proactiveRule = $0 }
+                )
+            } label: {
+                YNSettingsRow(icon: "clock.arrow.circlepath",
+                              title: "主动留言",
+                              subtitle: proactiveSubtitle)
+            }
         } header: {
             Text("这个角色")
         } footer: {
@@ -196,6 +218,16 @@ struct CompanionHubView: View {
 
     // MARK: - 数据
 
+    /// 「主动留言」行的副标题：把规则本身说出来。
+    ///
+    /// 没开也要说清楚是"没开"，而不是留空 —— 空副标题读起来像这一行坏了。
+    private var proactiveSubtitle: String {
+        guard let rule = proactiveRule, rule.enabled else { return "未开启" }
+        let time = String(format: "%02d:%02d", rule.hour, rule.minute)
+        let topic = rule.topic.trimmingCharacters(in: .whitespacesAndNewlines)
+        return topic.isEmpty ? "每天 \(time) · 想到什么说什么" : "每天 \(time) · 聊「\(topic)」"
+    }
+
     private func reload() {
         guard let database = environment.database else {
             loadError = "数据库尚未就绪"
@@ -210,6 +242,11 @@ struct CompanionHubView: View {
             companion = loaded
             stats = CompanionHubStats.load(database: database, companion: loaded,
                                            apiConfigs: environment.apiConfigs)
+            // 读不到就保持 nil（副标题显示「未开启」），不覆盖成默认规则 ——
+            // 默认规则是"09:00 启用"，写回库里会把用户原有配置冲掉。
+            proactiveRule = environment.apiConfigs.flatMap {
+                ProactiveAutomation.loadRule(companionId: loaded.id, from: $0)
+            }
             loadError = nil
         } catch {
             loadError = "角色信息暂时读不出来，请稍后重试"

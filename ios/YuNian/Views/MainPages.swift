@@ -649,12 +649,9 @@ private struct ConversationRow: View {
     }
 
     private static func timeString(_ milliseconds: Int64) -> String {
-        let date = Date(timeIntervalSince1970: TimeInterval(milliseconds) / 1000)
-        let formatter = DateFormatter()
-        formatter.doesRelativeDateFormatting = true
-        formatter.dateStyle = Calendar.current.isDateInToday(date) ? .none : .short
-        formatter.timeStyle = Calendar.current.isDateInToday(date) ? .short : .none
-        return formatter.string(from: date)
+        // 第 281 轮抽到 `ListTimeFormat`：群列表行改成同一套两层层级后
+        // 两边共用一份，避免同屏两种时间写法。
+        ListTimeFormat.string(milliseconds: milliseconds)
     }
 }
 
