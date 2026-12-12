@@ -95,6 +95,7 @@ struct BackupView: View {
         .scrollContentBackground(.hidden)
         .background(YNCanvas())
         .navigationTitle("")
+        .ynNavAnchor("数据与备份")
         .navigationBarTitleDisplayMode(.inline)
         // 导出到「文件」
         .fileExporter(

@@ -46,6 +46,7 @@ struct UsageStatsView: View {
         .scrollContentBackground(.hidden)
         .background(YNCanvas())
         .navigationTitle("")
+        .ynNavAnchor("Token 消耗")
         .navigationBarTitleDisplayMode(.inline)
         .tint(c.accent)
         .onAppear(perform: reload)

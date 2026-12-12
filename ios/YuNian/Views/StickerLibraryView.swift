@@ -52,6 +52,7 @@ struct StickerLibraryView: View {
         .scrollContentBackground(.hidden)
         .background(YNCanvas())
         .navigationTitle("")
+        .ynNavAnchor("表情库")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { reload() }
         .onChange(of: pickerItem) { _, item in

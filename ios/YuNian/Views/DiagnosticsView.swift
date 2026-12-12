@@ -41,6 +41,7 @@ struct DiagnosticsView: View {
         .scrollContentBackground(.hidden)
         .background(YNCanvas())
         .navigationTitle("")
+        .ynNavAnchor("诊断")
         .navigationBarTitleDisplayMode(.inline)
         .tint(c.accent)
         // 组装一次用户上下文预览（含一次记忆召回，故放在 task 里而不是 body 里）

@@ -127,6 +127,7 @@ struct AppearanceSettingsView: View {
             .scrollContentBackground(.hidden)
             .background(YNCanvas())
             .navigationTitle("")
+            .ynNavAnchor("外观与字号")
             .navigationBarTitleDisplayMode(.inline)
             .tint(c.accent)
             .onAppear(perform: load)

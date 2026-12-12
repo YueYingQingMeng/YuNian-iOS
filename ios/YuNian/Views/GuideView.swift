@@ -59,6 +59,7 @@ struct GuideView: View {
         .scrollContentBackground(.hidden)
         .background(YNCanvas())
         .navigationTitle("")
+        .ynNavAnchor("使用指南")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, prompt: "搜指南")
         .tint(c.accent)

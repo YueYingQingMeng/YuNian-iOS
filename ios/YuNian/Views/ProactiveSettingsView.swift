@@ -75,6 +75,7 @@ struct ProactiveSettingsView: View {
         .scrollContentBackground(.hidden)
         .background(YNCanvas())
         .navigationBarTitleDisplayMode(.inline)
+        .ynNavAnchor("角色主动留言")
         .task { load() }
     }
 

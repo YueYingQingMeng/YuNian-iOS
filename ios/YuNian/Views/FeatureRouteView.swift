@@ -65,6 +65,7 @@ struct FeatureRouteView: View {
         .scrollContentBackground(.hidden)
         .background(YNCanvas())
         .navigationTitle("")
+        .ynNavAnchor("用途线路")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { reload() }
     }

@@ -100,6 +100,7 @@ struct MemoryIndexView: View {
         .scrollContentBackground(.hidden)
         .background(YNCanvas())
         .navigationTitle("")
+        .ynNavAnchor("语义索引")
         .navigationBarTitleDisplayMode(.inline)
         .tint(c.accent)
         .onAppear(perform: refresh)

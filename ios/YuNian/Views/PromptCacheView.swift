@@ -85,6 +85,7 @@ struct PromptCacheView: View {
         .scrollContentBackground(.hidden)
         .background(YNCanvas())
         .navigationTitle("")
+        .ynNavAnchor("提示词缓存")
         .navigationBarTitleDisplayMode(.inline)
         .tint(c.accent)
         .onAppear(perform: load)

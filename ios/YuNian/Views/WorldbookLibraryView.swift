@@ -74,6 +74,7 @@ struct WorldbookLibraryView: View {
         .scrollContentBackground(.hidden)
         .background(YNCanvas())
         .navigationTitle("")
+        .ynNavAnchor("世界书")
         .navigationBarTitleDisplayMode(.inline)
         .tint(c.accent)
         .toolbar {

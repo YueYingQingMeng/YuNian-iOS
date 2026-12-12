@@ -70,6 +70,7 @@ struct CharacterCardImportView: View {
         .scrollContentBackground(.hidden)
         .background(YNCanvas())
         .navigationTitle("")
+        .ynNavAnchor("导入角色卡")
         .navigationBarTitleDisplayMode(.inline)
         .tint(c.accent)
         .toolbar {

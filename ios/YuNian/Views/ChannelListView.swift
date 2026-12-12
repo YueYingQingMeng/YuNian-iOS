@@ -76,6 +76,7 @@ struct ChannelListView: View {
         .scrollContentBackground(.hidden)
         .background(YNCanvas())
         .navigationTitle("")
+        .ynNavAnchor("模型渠道")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { reload() }
     }

@@ -65,6 +65,7 @@ struct AruImportView: View {
         .scrollContentBackground(.hidden)
         .background(YNCanvas())
         .navigationTitle("")
+        .ynNavAnchor("导入 Aru 备份")
         .navigationBarTitleDisplayMode(.inline)
         .tint(c.accent)
         .toolbar {

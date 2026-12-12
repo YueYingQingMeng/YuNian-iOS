@@ -102,6 +102,7 @@ struct ImageGenSettingsView: View {
             .scrollContentBackground(.hidden)
             .background(c.background)
             .navigationTitle("")
+            .ynNavAnchor("生图设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

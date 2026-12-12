@@ -59,6 +59,7 @@ struct SkillLibraryView: View {
         .scrollContentBackground(.hidden)
         .background(YNCanvas())
         .navigationTitle("")
+        .ynNavAnchor("技能")
         .navigationBarTitleDisplayMode(.inline)
         .tint(c.accent)
         .toolbar {

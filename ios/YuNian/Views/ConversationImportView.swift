@@ -66,6 +66,7 @@ struct ConversationImportView: View {
         .scrollContentBackground(.hidden)
         .background(YNCanvas())
         .navigationTitle("")
+        .ynNavAnchor("导入聊天记录")
         .navigationBarTitleDisplayMode(.inline)
         .tint(c.accent)
         .toolbar {

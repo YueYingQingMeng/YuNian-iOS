@@ -140,6 +140,7 @@ struct MemoryView: View {
         // 导航栏标题留空：页面头已经有大标题了，两处都写会重复。
         // 返回按钮不受影响（它由导航栈管，与标题无关）。
         .navigationTitle("")
+        .ynNavAnchor("记忆")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, prompt: "搜记忆内容")
         .tint(c.accent)

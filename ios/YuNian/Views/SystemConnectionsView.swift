@@ -126,6 +126,7 @@ struct SystemConnectionsView: View {
         .scrollContentBackground(.hidden)
         .background(YNCanvas())
         .navigationTitle("")
+        .ynNavAnchor("系统连接")
         .navigationBarTitleDisplayMode(.inline)
         // 每次进入刷新：用户可能刚从系统设置里改完回来。
         .onAppear {

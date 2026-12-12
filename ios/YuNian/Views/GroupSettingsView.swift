@@ -50,6 +50,9 @@ struct GroupSettingsView: View {
             // Aru 二级页的骨架：**副标题 + 大标题**。副标题说"这是哪儿的设置"，
             // 大标题是这一页的名字。原来只有导航栏里一个 inline 的「群设置」，
             // 页面上方没有层级，读起来像一张功能清单。
+            // 这一页的导航栏本来就有常显的「群设置」（它同时是"保存并退出"
+            // 这一动作的上下文），所以**不加** `.ynNavAnchor` ——
+            // 否则滚动后导航栏会从「群设置」跳成群名，同一页里两套标题打架。
             YNPageHeader(kicker: "群聊",
                          title: savedName.isEmpty ? "未命名群聊" : savedName,
                          subtitle: "\(memberIds.count) 位成员 · 发言顺序每轮轮转")
