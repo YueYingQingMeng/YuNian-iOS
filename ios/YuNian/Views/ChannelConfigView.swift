@@ -277,7 +277,7 @@ struct ChannelConfigView: View {
         } header: {
             Text("生成参数")
         } footer: {
-            Text("协议格式通常不用改，只有服务商自称 OpenAI 兼容却只认 Anthropic 时才需要。温度越高回复越发散，默认 0.7；最大回复长度留空表示由服务端决定。")
+            Text("协议格式通常不用改，只有服务商自称 OpenAI 兼容却只认 Anthropic 时才需要。温度越高回复越发散，默认 0.7；最大回复长度留空表示由服务端决定（Anthropic 协议该字段必填，留空按 4096 处理）。")
         }
     }
 

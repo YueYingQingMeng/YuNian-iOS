@@ -829,10 +829,16 @@ impl NativeGateway {
         } else {
             format!("{}\n\n{}", system_prompt.trim_end(), runtime_system.join("\n\n"))
         };
+        // ⚠️ `max_tokens` 在 Anthropic Messages API 里是**必填**，不能像 OpenAI
+        // 那样「留空就不下发」（Issue #1 修的是 OpenAI 那条路径）。
+        // 所以「不限」在这里只能退化成「一个足够大的默认值」：800 会让 Claude
+        // 在正常长度的回复里就截断，而界面明明写着不限。取 4096 ——
+        // 落在 claude-3 系列的常规输出上限内，又远大于一次对话的长度。
+        let max_tokens = cfg.max_tokens.filter(|v| *v > 0).unwrap_or(4096);
         let mut body = json!({
             "model": cfg.model,
             "messages": anthro_messages,
-            "max_tokens": cfg.max_tokens.unwrap_or(800),
+            "max_tokens": max_tokens,
             "temperature": cfg.temperature.clamp(0.1, 1.5),
         });
         // ── 提示词缓存（第 267 轮）──
@@ -2520,6 +2526,20 @@ mod tests {
         assert_eq!(body["tools"][0]["name"], "emit_bubble");
         assert_eq!(body["tools"][0]["input_schema"]["type"], "object");
         assert_eq!(body["tool_choice"]["type"], "auto");
+
+        // 未填写「最大回复长度」时的回落值：该字段在 Anthropic 侧必填，
+        // 不能省略，所以必须是一个不会被日常对话撞到的大值（Issue #1 的遗留面）。
+        let mut unset = row.clone();
+        unset.max_tokens = None;
+        let body = gw.build_anthropic_body(
+            &unset,
+            messages.as_array().unwrap(),
+            "SYSTEM_PROMPT",
+            &request,
+            &tools,
+            "auto",
+        );
+        assert_eq!(body["max_tokens"], 4096, "留空应回落到 4096，而不是 800");
     }
 
     /// Anthropic 回灌：assistant 的 tool_calls 必须变成 tool_use，tool 结果变成 tool_result，

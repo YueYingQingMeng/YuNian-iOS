@@ -315,13 +315,38 @@ struct TurnReceiptView: View {
 
     // MARK: - 文案
 
-    private static func finishReasonTitle(_ reason: String) -> String {
-        switch reason {
-        case "stop": return "正常结束"
-        case "length": return "达到输出上限"
-        case "tool_calls": return "工具调用"
-        case "confirm_pending": return "等待用户确认"
-        default: return reason
+    /// 引擎给的结束原因 → 人话。
+    ///
+    /// ⚠️ 这张表要跟 `AgentTurnResult.finished_reason` 的真实取值对齐
+    /// （`agent-native/src/agent.rs`）：`completed` / `max_rounds` / `max_tokens` /
+    /// `max_text` / `confirm_pending` / `state_stop` / `error`。
+    ///
+    /// 第 286 轮改：以前只认 `stop` / `length` 这些**服务商**的写法，
+    /// 而收据里存的是**引擎**的写法，于是最常见的那一轮直接把英文原文
+    /// `completed` 摆在用户面前；Issue #1 报的「结束原因显示 max_rounds」
+    /// 有一半就是这里没有映射。现在两侧写法都收，默认分支只做兜底。
+    ///
+    /// 不写成 `private` 是为了能被测试直接锁住 —— 文案表最怕悄悄漂。
+    static func finishReasonTitle(_ reason: String) -> String {
+        switch reason.lowercased() {
+        case "completed", "stop":
+            return "正常结束"
+        case "max_tokens", "length":
+            return "达到输出上限"
+        case "max_rounds":
+            return "达到轮数上限"
+        case "max_text":
+            return "达到文本上限"
+        case "tool_calls":
+            return "工具调用"
+        case "confirm_pending":
+            return "等待用户确认"
+        case "state_stop", "cancelled", "cancel", "interrupted":
+            return "已停止"
+        case "error", "failed":
+            return "出错"
+        default:
+            return reason
         }
     }
 
