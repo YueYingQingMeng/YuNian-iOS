@@ -185,8 +185,8 @@ Apple HIG `materials` 原文：
 > **I2 的准确表述（第 295 轮修正）**：Apple 原文是
 > "Include text only when it’s essential to your experience or brand. Text in icons doesn’t support accessibility or localization, is often too small to read easily, and can make an icon appear cluttered."
 > —— 这是**限制**（只在品牌必需时允许），不是"一律禁止文字"。
-> 本仓的选择是保守的一侧：**当前图标里的「予念」二字属于品牌必需**（App 名的记忆符），
-> 因此不因这条规则而删字；「去文字 + 分层变体」需要美术稿，不是工程问题。
+> 第 297 轮新稿选择了更清晰的保守方案：**图标不含文字**，只用双气泡连接结点表达产品识别；
+> 因此不需要依赖品牌文字例外。当前两个 AppIcon target 都是无文字的 1024×1024 满出血方形资源。
 > 见 `_apple-docs/hig-2026-12-25.md` → `app-icons Q2`。
 
 ---
